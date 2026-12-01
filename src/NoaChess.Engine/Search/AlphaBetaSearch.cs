@@ -1542,6 +1542,20 @@ public sealed class AlphaBetaSearch
     // agrees on the rule without any cross-thread plumbing.
     public bool UseRepetitionStrictWhenWorse = true;
     private const int StrictRepetitionMargin = 100;
+
+    // "Worse" read from the static evaluation alone missed the very games the
+    // rule was made for (2026-11-30, 758 bot games: 61 roots reported 0.00 in
+    // positions the moves either side of them scored -2 to -mate). Two holes:
+    // a root IN CHECK skipped the test (a queen ending under checks, where the
+    // shuffling king meets a position seen once on almost every move), and a
+    // level-material ending lost to a passed pawn reads as about equal to the
+    // network. The previous search of the same game already knows: ChessEngine
+    // hands its score for the position two plies back (the side now to move),
+    // NoRepetitionHint when there is none, and the rule is strict when EITHER
+    // measure says worse. Main worker and helpers get the same number.
+    public bool UseRepetitionSearchHint = true;
+    public const int NoRepetitionHint = int.MinValue;
+    public int RepetitionHintScore = NoRepetitionHint;
     private bool _strictRepetition;
 
     // Null move pruning only off the principal variation. The reference (and
@@ -2384,8 +2398,14 @@ public sealed class AlphaBetaSearch
 
         // Which repetition rule this search plays by (see UseRepetitionStrictWhenWorse).
         _strictRepetition = UseRepetitionAfterRoot;
-        if (!_strictRepetition && UseRepetitionStrictWhenWorse && !board.IsInCheck())
-            _strictRepetition = _evaluator.Evaluate(board) <= -StrictRepetitionMargin;
+        if (!_strictRepetition && UseRepetitionStrictWhenWorse)
+        {
+            if (UseRepetitionSearchHint && RepetitionHintScore != NoRepetitionHint
+                && RepetitionHintScore <= -StrictRepetitionMargin)
+                _strictRepetition = true;
+            else if (!board.IsInCheck())
+                _strictRepetition = _evaluator.Evaluate(board) <= -StrictRepetitionMargin;
+        }
 
         SearchResult best = default;
         int previousScore = 0;

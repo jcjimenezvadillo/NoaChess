@@ -60,6 +60,8 @@ public sealed class UciOptions
     public bool RepetitionAfterRoot { get; private set; }
     // The reference repetition rule only while the root is worse (see AlphaBetaSearch.UseRepetitionStrictWhenWorse).
     public bool RepetitionStrictWhenWorse { get; private set; } = true;
+    // ...where "worse" also reads the previous search's score (see AlphaBetaSearch.RepetitionHintScore).
+    public bool RepetitionSearchHint { get; private set; } = true;
     public bool NmpNonPvOnly { get; private set; }
     public bool NmpCutNodeOnly { get; private set; }
     public bool TtEvalRefine { get; private set; } = true;
@@ -259,6 +261,7 @@ public sealed class UciOptions
         output.WriteLine("option name SmpOvershootTaper type check default false");
         output.WriteLine("option name RepetitionAfterRoot type check default false");
         output.WriteLine("option name RepetitionStrictWhenWorse type check default true");
+        output.WriteLine("option name RepetitionSearchHint type check default true");
         output.WriteLine("option name NmpNonPvOnly type check default false");
         output.WriteLine("option name NmpCutNodeOnly type check default false");
         output.WriteLine("option name TtEvalRefine type check default true");
@@ -438,6 +441,9 @@ public sealed class UciOptions
             case "repetitionstrictwhenworse" when bool.TryParse(value, out bool rsw):
                 RepetitionStrictWhenWorse = rsw;
                 return "RepetitionStrictWhenWorse";
+            case "repetitionsearchhint" when bool.TryParse(value, out bool rsh):
+                RepetitionSearchHint = rsh;
+                return "RepetitionSearchHint";
             case "nmpnonpvonly" when bool.TryParse(value, out bool nnp):
                 NmpNonPvOnly = nnp;
                 return "NmpNonPvOnly";
