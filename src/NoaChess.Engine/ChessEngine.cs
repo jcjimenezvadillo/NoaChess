@@ -15,7 +15,7 @@ namespace NoaChess.Engine;
 // finishing/cancelling one search before starting the next.
 public sealed class ChessEngine
 {
-    public const string Version = "6.7.0";
+    public const string Version = "6.7.1";
 
     private readonly AlphaBetaSearch _search = new(new ClassicalEvaluator());
 
@@ -140,19 +140,61 @@ public sealed class ChessEngine
                                      MoveList? excludedRootMoves = null)
     {
         Volatile.Write(ref _searchInFlight, true);
+        ulong rootKey = board.ZobristKey;
+        _search.RepetitionHintScore = RepetitionHint(board);
         try
         {
+            SearchResult result;
             if (_threads <= 1)
             {
                 _search.SearchSerial = 0; // alone: rank the tablebase root directly
-                return _search.FindBestMove(board, limits, cancellation, progress, excludedRootMoves: excludedRootMoves);
+                result = _search.FindBestMove(board, limits, cancellation, progress, excludedRootMoves: excludedRootMoves);
             }
-            return FindBestMoveParallel(board, limits, cancellation, progress);
+            else
+            {
+                result = FindBestMoveParallel(board, limits, cancellation, progress);
+            }
+            RecordRootScore(rootKey, result);
+            return result;
         }
         finally
         {
             Volatile.Write(ref _searchInFlight, false);
         }
+    }
+
+    // The scores of the two newest searches of this game, by root key, for
+    // AlphaBetaSearch.RepetitionHintScore. Two, because a "go ponder" search
+    // that missed sits between our previous move's search and the next one:
+    // the position two plies back is then the OLDER of the two roots.
+    private ulong _hintKeyNew, _hintKeyOld;
+    private int _hintScoreNew, _hintScoreOld;
+
+    private int RepetitionHint(Board board)
+    {
+        if (!_search.UseRepetitionSearchHint)
+            return AlphaBetaSearch.NoRepetitionHint;
+        ulong back = board.HistoryKeyBack(2);
+        if (back == 0)
+            return AlphaBetaSearch.NoRepetitionHint;
+        if (back == _hintKeyNew)
+            return _hintScoreNew;
+        if (back == _hintKeyOld)
+            return _hintScoreOld;
+        return AlphaBetaSearch.NoRepetitionHint;
+    }
+
+    // The hint the most recent search ran with (tests).
+    public int LastRepetitionHint => _search.RepetitionHintScore;
+
+    private void RecordRootScore(ulong rootKey, SearchResult result)
+    {
+        if (result.BestMove == Move.None)
+            return;
+        _hintKeyOld = _hintKeyNew;
+        _hintScoreOld = _hintScoreNew;
+        _hintKeyNew = rootKey;
+        _hintScoreNew = result.Score;
     }
 
     // True between the start and the end of FindBestMove; read by ResizeHash.
@@ -466,6 +508,8 @@ public sealed class ChessEngine
             h.UseSmpOvershootTaper = _search.UseSmpOvershootTaper;
             h.UseRepetitionAfterRoot = _search.UseRepetitionAfterRoot;
             h.UseRepetitionStrictWhenWorse = _search.UseRepetitionStrictWhenWorse;
+            h.UseRepetitionSearchHint = _search.UseRepetitionSearchHint;
+            h.RepetitionHintScore = _search.RepetitionHintScore;
             h.UseNmpNonPvOnly = _search.UseNmpNonPvOnly;
             h.UseNmpCutNodeOnly = _search.UseNmpCutNodeOnly;
             h.UseTtEvalRefine = _search.UseTtEvalRefine;
@@ -766,6 +810,7 @@ public sealed class ChessEngine
     {
         _search.Reset();
         _helpersStale = true; // rebuild helpers fresh (empty history) next search
+        _hintKeyNew = _hintKeyOld = 0;
     }
 
     // Reallocates the transposition table ("setoption name Hash value N", or
@@ -1010,6 +1055,12 @@ public sealed class ChessEngine
     {
         get => _search.UseRepetitionAfterRoot;
         set => _search.UseRepetitionAfterRoot = value;
+    }
+
+    public bool UseRepetitionSearchHint
+    {
+        get => _search.UseRepetitionSearchHint;
+        set => _search.UseRepetitionSearchHint = value;
     }
 
     public bool UseRepetitionStrictWhenWorse
