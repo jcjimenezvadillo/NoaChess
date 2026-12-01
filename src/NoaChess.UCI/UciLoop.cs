@@ -1062,6 +1062,8 @@ public sealed class UciLoop
             _engine.UseRepetitionAfterRoot = _options.RepetitionAfterRoot;
         if (changed == "RepetitionStrictWhenWorse")
             _engine.UseRepetitionStrictWhenWorse = _options.RepetitionStrictWhenWorse;
+        if (changed == "RepetitionSearchHint")
+            _engine.UseRepetitionSearchHint = _options.RepetitionSearchHint;
         if (changed == "NmpNonPvOnly")
             _engine.UseNmpNonPvOnly = _options.NmpNonPvOnly;
         if (changed == "NmpCutNodeOnly")

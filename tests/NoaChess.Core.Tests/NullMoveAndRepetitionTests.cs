@@ -244,6 +244,37 @@ public class NullMoveAndRepetitionTests
     }
 
     [Fact]
+    public void HasUpcomingRepetition_IgnoresACycleOnlyTheOpponentCouldClose()
+    {
+        // White's knight shuffles b1-c3 while Black's rook walks a8-a7-a6-a5.
+        // Five plies back sits a position (Nc3, Ra8, Black to move) that had
+        // already occurred, and it differs from now by the rook alone: a
+        // threefold one ROOK move away. But it is White's move and the rook is
+        // Black's: the opponent's own moves must cancel out for a cycle to
+        // count (the running 'other' key), so this one never may.
+        var board = new Board("r6k/8/8/8/8/8/8/1N5K w - - 0 1");
+        Play(board, "b1c3 h8g8 c3b1 g8h8 b1c3 a8a7 c3b1 a7a6 b1c3 a6a5");
+
+        Assert.False(AnyLegalMoveRepeats(board));
+        Assert.False(board.HasUpcomingRepetition(ply: 0));
+    }
+
+    [Fact]
+    public void HistoryKeyBack_ReturnsEarlierPositionsAndZeroPastTheStart()
+    {
+        var board = new Board();
+        ulong start = board.ZobristKey;
+        Play(board, "g1f3");
+        ulong afterNf3 = board.ZobristKey;
+        Play(board, "g8f6");
+
+        Assert.Equal(afterNf3, board.HistoryKeyBack(1));
+        Assert.Equal(start, board.HistoryKeyBack(2));
+        Assert.Equal(0UL, board.HistoryKeyBack(3));
+        Assert.Equal(0UL, board.HistoryKeyBack(0));
+    }
+
+    [Fact]
     public void HasUpcomingRepetition_RejectsBlockedSliderReturn()
     {
         // Black vacates a2, White slides Ra1-a3, then the knight returns to

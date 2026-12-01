@@ -679,6 +679,11 @@ public sealed class Board
         return false;
     }
 
+    // Zobrist key of the position 'plies' moves back in the game history, or 0
+    // when the history is shorter (or 'plies' is not positive).
+    public ulong HistoryKeyBack(int plies) =>
+        plies >= 1 && plies <= _historyCount ? _historyKeys[_historyCount - plies] : 0UL;
+
     // First frame index a repetition scan may look at. Frames below it are
     // either older than the fifty-move clock or behind a null move.
     private int OldestRepetitionFrame()
