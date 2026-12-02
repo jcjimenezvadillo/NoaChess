@@ -2047,6 +2047,15 @@ public sealed class AlphaBetaSearch
     // +12.4 +/- 8.0 Elo over 1,790 games against off (SPRT [0, 5] H1).
     public bool UseSmpDiversify = true;
 
+    // Aspiration: each consecutive root fail-high re-searches the root one ply
+    // shallower than the iteration (the reference's failedHighCnt, never below
+    // depth 1); a fail-low resets the count. A fail-high needs no precision,
+    // only a new best move to widen around, so the cheaper search saves the
+    // time the wider window then spends.
+    // On by default since v6.7.2: 10+0.1, one thread, +17.4 +/- 8.9 Elo over
+    // 1,998 games against off (SPRT [0, 4] H1, LOS 100.0%).
+    public bool UseAspFailHighReduce = true;
+
     // Second SMP diversification axis, gated separately so each pays its own
     // way: helpers aspire through progressively wider windows, so the pool
     // stops failing low and high in lockstep and disagrees earlier about
@@ -2552,9 +2561,11 @@ public sealed class AlphaBetaSearch
             // Whether the window was still failing LOW when the loop ended.
             // Recorded before alpha is widened below, which would erase it.
             bool failedLow = false;
+            int failedHighCnt = 0;
             while (true)
             {
-                score = SearchRoot(board, depth, alpha, beta, out bestMove);
+                int searchDepth = UseAspFailHighReduce ? Math.Max(1, depth - failedHighCnt) : depth;
+                score = SearchRoot(board, searchDepth, alpha, beta, out bestMove);
                 failedLow = score <= alpha;
                 if (_stopped || _softStopped || (score > alpha && score < beta))
                     break;
@@ -2565,10 +2576,12 @@ public sealed class AlphaBetaSearch
                     // carrying a needlessly high beta into the re-search.
                     beta = alpha + (beta - alpha) / 2;
                     alpha = Math.Max(score - window, -Infinity);
+                    failedHighCnt = 0;
                 }
                 else
                 {
                     beta = Math.Min(score + window, Infinity);
+                    failedHighCnt++;
                 }
 
                 // Doubling at a growth of 128 (130 by default); always at least
