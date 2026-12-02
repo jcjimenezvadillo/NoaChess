@@ -1,6 +1,8 @@
-166090
+126530
 
-# Regenerated 2026-11-05 against the 6.3.3 tree (166090: the search defaults set to the sixth SPSA round, run at the clock;
+# Regenerated 2026-12-02 against the 6.7.2 tree (126530: AspFailHighReduce on, each root fail-high
+# re-searches one ply shallower; 166090 with it off, which is every release from 6.3.3 to 6.7.1).
+# Before that, 2026-11-05 against the 6.3.3 tree (166090: the search defaults set to the sixth SPSA round, run at the clock;
 # 198226 at the 6.3.2 defaults).
 # Before that, 2026-10-22 against the 6.2.1 tree (198226: the search defaults set to the third SPSA round;
 # the 6.2.0 build gives the same 198226 with every Tune_ option set to those values, and 134088 at its own defaults).
