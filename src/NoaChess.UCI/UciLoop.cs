@@ -1131,6 +1131,8 @@ public sealed class UciLoop
             _engine.CaptureSeeHistK = _options.CaptureSeeHistK;
         if (changed == "SmpDiversify")
             _engine.UseSmpDiversify = _options.SmpDiversify;
+        if (changed == "AspFailHighReduce")
+            _engine.UseAspFailHighReduce = _options.AspFailHighReduce;
         if (changed == "SmpAspDiversify")
             _engine.UseSmpAspDiversify = _options.SmpAspDiversify;
         if (changed == "SmpVoteAll")

@@ -112,6 +112,7 @@ public sealed class UciOptions
     // Mirrors ClockLead's own ratio/cap, just downward.
     public bool ClockDeficitBrake { get; private set; } = true;
     public bool SmpDiversify { get; private set; } = true;
+    public bool AspFailHighReduce { get; private set; } = true;
     public bool SmpAspDiversify { get; private set; }
     public bool SmpVoteAll { get; private set; }
     public bool CutNodeLmr { get; private set; }
@@ -298,6 +299,7 @@ public sealed class UciOptions
         output.WriteLine("option name ClockLead type check default true");
         output.WriteLine("option name ClockDeficitBrake type check default true");
         output.WriteLine("option name SmpDiversify type check default true");
+        output.WriteLine("option name AspFailHighReduce type check default true");
         output.WriteLine("option name SmpAspDiversify type check default false");
         output.WriteLine("option name SmpVoteAll type check default false");
         output.WriteLine("option name CutNodeLmr type check default false");
@@ -552,6 +554,9 @@ public sealed class UciOptions
             case "smpdiversify" when bool.TryParse(value, out bool sdv):
                 SmpDiversify = sdv;
                 return "SmpDiversify";
+            case "aspfailhighreduce" when bool.TryParse(value, out bool afh):
+                AspFailHighReduce = afh;
+                return "AspFailHighReduce";
             case "smpaspdiversify" when bool.TryParse(value, out bool sad):
                 SmpAspDiversify = sad;
                 return "SmpAspDiversify";
