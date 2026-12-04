@@ -15,7 +15,7 @@ namespace NoaChess.Engine;
 // finishing/cancelling one search before starting the next.
 public sealed class ChessEngine
 {
-    public const string Version = "6.7.3";
+    public const string Version = "6.7.4";
 
     private readonly AlphaBetaSearch _search = new(new ClassicalEvaluator());
 
@@ -470,6 +470,7 @@ public sealed class ChessEngine
         {
             h.UseSmpDiversify = _search.UseSmpDiversify;
             h.UseAspFailHighReduce = _search.UseAspFailHighReduce;
+            h.UseAspRecentreLow = _search.UseAspRecentreLow;
             h.UseSmpAspDiversify = _search.UseSmpAspDiversify;
             h.Profile = _search.Profile;
             h.UseOptimism = _search.UseOptimism;
@@ -1055,6 +1056,12 @@ public sealed class ChessEngine
     {
         get => _search.UseAspFailHighReduce;
         set => _search.UseAspFailHighReduce = value;
+    }
+
+    public bool UseAspRecentreLow
+    {
+        get => _search.UseAspRecentreLow;
+        set => _search.UseAspRecentreLow = value;
     }
 
     // The 2026-09-08 audit switches (see AlphaBetaSearch for each one).

@@ -1,6 +1,8 @@
-126530
+129267
 
-# Regenerated 2026-12-02 against the 6.7.2 tree (126530: AspFailHighReduce on, each root fail-high
+# Regenerated 2026-12-04 against the 6.7.4 tree (129267: AspRecentreLow on, a root fail-low re-searches
+# with beta = alpha; 126530 with it off, which is 6.7.2 and 6.7.3).
+# Before that, 2026-12-02 against the 6.7.2 tree (126530: AspFailHighReduce on, each root fail-high
 # re-searches one ply shallower; 166090 with it off, which is every release from 6.3.3 to 6.7.1).
 # Before that, 2026-11-05 against the 6.3.3 tree (166090: the search defaults set to the sixth SPSA round, run at the clock;
 # 198226 at the 6.3.2 defaults).
