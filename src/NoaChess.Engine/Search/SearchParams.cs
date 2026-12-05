@@ -101,7 +101,7 @@ public static class SearchParams
     // AspirationWindow; a failed window grows to window * AspGrowth / 64
     // (128 = the old doubling).
     public static int AspWindow = 21;   // was 50   // SPSA r6 (clock 10+0.1), was 30
-    public static int AspGrowth = 124;   // was 128   // SPSA r6 (clock 10+0.1), was 127
+    public static int AspGrowth = 160;   // was 124   // v6.7.5: +5.8 +/- 4.4 at 10+0.1 over 8,556 games (SPRT [0, 4] H1); the failed-window growth wants to be x2.5 under the v6.7.4 re-centred loop
 
     // ---- Quiescence: futility base stand-pat + QsFutilityMargin (reference
     // 306 x0.48), captures losing at least QsSeeThreshold skipped (-74 x0.48).
