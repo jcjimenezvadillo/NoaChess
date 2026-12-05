@@ -100,7 +100,7 @@ public static class SearchParams
     // ---- Aspiration window: AspWindow replaces the Default profile's
     // AspirationWindow; a failed window grows to window * AspGrowth / 64
     // (128 = the old doubling).
-    public static int AspWindow = 21;   // was 50   // SPSA r6 (clock 10+0.1), was 30
+    public static int AspWindow = 30;   // was 21   // v6.7.6: +36.7 +/- 13.5 at 10+0.1 over about 1,000 games (SPRT [0, 4] H1); SPSA r6 had narrowed it to 21 under the old window loop
     public static int AspGrowth = 160;   // was 124   // v6.7.5: +5.8 +/- 4.4 at 10+0.1 over 8,556 games (SPRT [0, 4] H1); the failed-window growth wants to be x2.5 under the v6.7.4 re-centred loop
 
     // ---- Quiescence: futility base stand-pat + QsFutilityMargin (reference
