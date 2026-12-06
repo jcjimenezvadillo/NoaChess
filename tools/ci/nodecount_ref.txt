@@ -1,6 +1,8 @@
-186664
+182950
 
-# Regenerated 2026-12-05 against the 6.7.6 tree (186664: AspWindow 30, the first aspiration window is 30 wide;
+# Regenerated 2026-12-06 against the 6.7.7 tree (182950: AspGrowth 200, a failed aspiration window grows by x3.1;
+# 186664 at the 6.7.6 default of 160).
+# Before that, 2026-12-05 against the 6.7.6 tree (186664: AspWindow 30, the first aspiration window is 30 wide;
 # 135374 at the 6.7.5 default of 21).
 # Before that, 2026-12-05 against the 6.7.5 tree (135374: AspGrowth 160, a failed aspiration window grows by x2.5;
 # 129267 at the 6.7.4 default of 124).
