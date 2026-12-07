@@ -1,6 +1,8 @@
-182950
+149960
 
-# Regenerated 2026-12-06 against the 6.7.7 tree (182950: AspGrowth 200, a failed aspiration window grows by x3.1;
+# Regenerated 2026-12-07 against the 6.7.8 tree (149960: QsChecks off by default, no quiet checks at the first quiescence ply;
+# 182950 at the 6.7.7 default).
+# Before that, 2026-12-06 against the 6.7.7 tree (182950: AspGrowth 200, a failed aspiration window grows by x3.1;
 # 186664 at the 6.7.6 default of 160).
 # Before that, 2026-12-05 against the 6.7.6 tree (186664: AspWindow 30, the first aspiration window is 30 wide;
 # 135374 at the 6.7.5 default of 21).
