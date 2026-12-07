@@ -1947,10 +1947,11 @@ public sealed class AlphaBetaSearch
     // generates checks at depth 0). This engine only ever had them inside the
     // NMP package, which was measured as a whole and lost; the checks alone
     // were never priced. Direct checks only, as the package generates them.
-    // ON since v5.8.5 by the user's call: +6.3 Elo +/- 6.5 over 4,993 fixed-node
-    // games (LOS 97.2%, sprt_qschecks_100k), a verdict the [0, 10] bounds would
-    // not close either way after 5,000 games.
-    public bool UseQsChecks = true;
+    // ON from v5.8.5 (+6.3 Elo +/- 6.5 over 4,993 FIXED-NODE games: the checks
+    // find more per node), OFF from v6.7.8: at the clock they cost more nodes
+    // than they repay, +6.8 Elo +/- 5.0 for OFF over 5,795 games at 10+0.1, one
+    // thread (two swapped-order instances, SPRT [0, 4] H1, LOS 99.6%).
+    public bool UseQsChecks = false;
 
     // The butterfly history is halved between searches. With pondering on,
     // a ponderhit relaunch is a second search for the same move, so the bot
