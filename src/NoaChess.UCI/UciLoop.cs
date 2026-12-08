@@ -1135,6 +1135,8 @@ public sealed class UciLoop
             _engine.UseAspFailHighReduce = _options.AspFailHighReduce;
         if (changed == "AspRecentreLow")
             _engine.UseAspRecentreLow = _options.AspRecentreLow;
+        if (changed == "SingularDouble")
+            _engine.UseSingularDouble = _options.SingularDouble;
         if (changed == "SmpAspDiversify")
             _engine.UseSmpAspDiversify = _options.SmpAspDiversify;
         if (changed == "SmpVoteAll")
