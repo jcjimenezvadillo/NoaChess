@@ -1,5 +1,7 @@
-149960
+150686
 
+# Regenerated 2026-12-08 against the 6.7.9 tree (150686: SingularDouble on, a singular hit whose verification falls 36 under the bound extends two plies at a non-PV node;
+# 149960 at the 6.7.8 default).
 # Regenerated 2026-12-07 against the 6.7.8 tree (149960: QsChecks off by default, no quiet checks at the first quiescence ply;
 # 182950 at the 6.7.7 default).
 # Before that, 2026-12-06 against the 6.7.7 tree (182950: AspGrowth 200, a failed aspiration window grows by x3.1;
