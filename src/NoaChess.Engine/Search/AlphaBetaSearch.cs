@@ -1924,6 +1924,7 @@ public sealed class AlphaBetaSearch
     // labels, and never reset the slot the root's children read.
     public bool UseCutoffCountLmrAllNode = false;
     private readonly int[] _stackCutoff = new int[MaxPly + 3];
+    private readonly int[] _stackDoubleExt = new int[MaxPly + 3];
     // PvWindowEarly: the PV/non-PV decision is taken from the window as the
     // node received it, before the upcoming-repetition raise or the
     // mate-distance clamp can narrow it (the reference's node type is a
@@ -2063,6 +2064,13 @@ public sealed class AlphaBetaSearch
     // On by default since v6.7.4: 10+0.1, one thread, +28.0 +/- 11.7 Elo over
     // 1,304 games against off (SPRT [0, 4] H1, LOS 100.0%).
     public bool UseAspRecentreLow = true;
+
+    // SingularDouble: a singular hit whose verification falls 36 under the
+    // singular bound extends two plies at a non-PV node (the reference double
+    // extension, capped by a per-path counter of at most 6). On by default
+    // since v6.7.9: 10+0.1, one thread, +12.4 +/- 8.5 Elo over 2,518 games
+    // against off (two swapped-order instances pooled, SPRT [0, 6] H1, LOS 99.8%).
+    public bool UseSingularDouble = true;
 
     // Second SMP diversification axis, gated separately so each pays its own
     // way: helpers aspire through progressively wider windows, so the pool
@@ -4046,6 +4054,8 @@ public sealed class AlphaBetaSearch
         // afresh (reference: (ss + 2)->cutoffCnt = 0 at node init).
         if (UseCutoffCountLmrAllNode)
             _stackCutoff[ply + 2] = 0;
+        int dblBase = ply > 0 ? _stackDoubleExt[ply - 1] : 0;
+        _stackDoubleExt[ply] = dblBase;
 
         // NOTE: the check test is NOT computed here. It is two magic-bitboard
         // lookups into multi-megabyte tables, and everything between this point
@@ -4860,6 +4870,8 @@ public sealed class AlphaBetaSearch
                 if (score < singularBeta)
                 {
                     singularExtension = 1;
+                    if (UseSingularDouble && nonPv && dblBase <= 6 && score < singularBeta - 36)
+                        singularExtension = 2;
                     if (SearchStats && sg) _stSgExt++;
                 }
                 else if (sg && score >= beta && Math.Abs(score) < TbScoreBound)
@@ -5369,6 +5381,7 @@ public sealed class AlphaBetaSearch
             // move whose uniqueness the verification search just proved.
             // depthBeforeSingular, not depth: see the snapshot above.
             int newDepth = depthBeforeSingular - 1 + (move == ttMove ? singularExtension : 0);
+            _stackDoubleExt[ply] = dblBase + (move == ttMove && singularExtension >= 2 ? 1 : 0);
 
             // The move's combined history signal (2x butterfly + continuation
             // history). Computed HERE, past every pruning test above, because
