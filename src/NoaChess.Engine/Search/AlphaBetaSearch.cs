@@ -1453,7 +1453,14 @@ public sealed class AlphaBetaSearch
     // QsContCorrection off) measured +1.0 +/- 7.1 over 4,109 fixed-node games
     // (H0, sprt_detvsold_100k), and alone -1.2 +/- 8.9 over 2,673; cost zero,
     // and the search becomes reproducible (SearchDeterminismTests).
-    public bool UseQsStackMove = true;
+    // OFF since v6.7.10: with QsContCorrection and QsEntryKey off (their shipped
+    // state) nothing in quiescence reads these slots, and the main search reads
+    // only slots written on its own path, so the tree is the same node for node
+    // either way (depth 11 and 13 probes, repeated searches in one process,
+    // identical counts) and the writes were pure cost: off is +5.0 +/- 3.9 at
+    // 10+0.1, one thread, over 7,307 games (SPRT [0, 4] H1, LOS 99.3%). Turn it
+    // back on together with QsContCorrection.
+    public bool UseQsStackMove = false;
 
     // Exempt quiet moves that give DIRECT check from futility pruning (audit
     // find, 2026-09-06). The reference prunes quiets on the static eval only

@@ -44,7 +44,7 @@ public sealed class UciOptions
     // Damp the easy/obvious-move cuts at slow controls (see AlphaBetaSearch.UseSlowTcEasyMoveDamp).
     public bool SlowTcEasyMoveDamp { get; private set; } = true;
     // Quiescence moves recorded on the search stack (see AlphaBetaSearch.UseQsStackMove).
-    public bool QsStackMove { get; private set; } = true;
+    public bool QsStackMove { get; private set; }
     // Checking quiets exempt from futility (see AlphaBetaSearch.UseCheckExemptFutility).
     public bool CheckExemptFutility { get; private set; } = true;
     // Window clamped to the reachable mate scores (see AlphaBetaSearch.UseMateDistancePruning).
@@ -255,7 +255,7 @@ public sealed class UciOptions
         output.WriteLine("option name PonderMinThink type check default false");
         output.WriteLine("option name EasyMoveWinOnly type check default true");
         output.WriteLine("option name SlowTcEasyMoveDamp type check default true");
-        output.WriteLine("option name QsStackMove type check default true");
+        output.WriteLine("option name QsStackMove type check default false");
         output.WriteLine("option name CheckExemptFutility type check default true");
         output.WriteLine("option name MateDistancePruning type check default true");
         output.WriteLine("option name TtNoPvCutoff type check default true");
