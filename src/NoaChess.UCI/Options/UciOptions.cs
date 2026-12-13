@@ -33,7 +33,7 @@ public sealed class UciOptions
     public bool Optimism { get; private set; }
     public bool PruningLadder { get; private set; }
     public bool PruningLadderFutility { get; private set; } = true;
-    public bool StatScoreLmr { get; private set; } = true;
+    public bool StatScoreLmr { get; private set; }
     public bool NodeTimeFactor { get; private set; }
     public bool EvalStabilityTime { get; private set; }
     public bool RootSafetyNet { get; private set; }
@@ -88,12 +88,12 @@ public sealed class UciOptions
     public bool PruneLossGuard { get; private set; } = true;
     public bool LosingCaptureOrder { get; private set; } = true;
     public bool SmallProbCutExact { get; private set; } = true;
-    public bool ImprovingAboveBeta { get; private set; } = true;
+    public bool ImprovingAboveBeta { get; private set; }
     public bool GoodCaptureSlack { get; private set; } = true;
     // Re-investigation of 2026-09-21 (see AlphaBetaSearch for each one).
     public bool HistoryPruneCounts { get; private set; }
     public bool NmpEvalR { get; private set; } = true;
-    public bool TtCutoffHistory { get; private set; } = true;
+    public bool TtCutoffHistory { get; private set; }
     public bool CutoffCountLmrAllNode { get; private set; }
     public bool PvWindowEarly { get; private set; } = true;
     public bool TtRule50Guard { get; private set; }
@@ -248,7 +248,7 @@ public sealed class UciOptions
         output.WriteLine("option name Optimism type check default false");
         output.WriteLine("option name PruningLadder type check default false");
         output.WriteLine("option name PruningLadderFutility type check default true");
-        output.WriteLine("option name StatScoreLmr type check default true");
+        output.WriteLine("option name StatScoreLmr type check default false");
         output.WriteLine("option name NodeTimeFactor type check default false");
         output.WriteLine("option name EvalStabilityTime type check default false");
         output.WriteLine("option name RootSafetyNet type check default false");
@@ -287,11 +287,11 @@ public sealed class UciOptions
         output.WriteLine("option name PruneLossGuard type check default true");
         output.WriteLine("option name LosingCaptureOrder type check default true");
         output.WriteLine("option name SmallProbCutExact type check default true");
-        output.WriteLine("option name ImprovingAboveBeta type check default true");
+        output.WriteLine("option name ImprovingAboveBeta type check default false");
         output.WriteLine("option name GoodCaptureSlack type check default true");
         output.WriteLine("option name HistoryPruneCounts type check default false");
         output.WriteLine("option name NmpEvalR type check default true");
-        output.WriteLine("option name TtCutoffHistory type check default true");
+        output.WriteLine("option name TtCutoffHistory type check default false");
         output.WriteLine("option name CutoffCountLmrAllNode type check default false");
         output.WriteLine("option name PvWindowEarly type check default true");
         output.WriteLine("option name TtRule50Guard type check default false");

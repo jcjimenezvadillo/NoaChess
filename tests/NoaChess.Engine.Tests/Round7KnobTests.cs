@@ -21,7 +21,9 @@ public class Round7KnobTests
         long total = 0;
         foreach (string fen in Fens)
         {
-            var search = new AlphaBetaSearch(new ClassicalEvaluator());
+            // TtCutoffHistory is off by default since v6.7.11; TtCutHistMul only
+            // moves the tree with it on.
+            var search = new AlphaBetaSearch(new ClassicalEvaluator()) { UseTtCutoffHistory = true };
             total += search.FindBestMove(new Board(fen), SearchLimits.Depth(8)).NodesSearched;
         }
         return total;

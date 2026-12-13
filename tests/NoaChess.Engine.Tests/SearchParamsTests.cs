@@ -65,8 +65,11 @@ public class SearchParamsTests
         long before = Nodes();
         try
         {
+            // Both pushed toward less reduction. The old pair (300, 120) moved
+            // the two terms in opposite directions and, at the v6.7.11
+            // defaults, left this depth-7 tree node for node the same.
             Assert.True(SearchParams.TrySet("LmrDiv", 300));
-            Assert.True(SearchParams.TrySet("LmrBase", 120));
+            Assert.True(SearchParams.TrySet("LmrBase", 60));
             Assert.NotEqual(before, Nodes());
         }
         finally
