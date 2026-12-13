@@ -93,7 +93,7 @@ public sealed class UciOptions
     // Re-investigation of 2026-09-21 (see AlphaBetaSearch for each one).
     public bool HistoryPruneCounts { get; private set; }
     public bool NmpEvalR { get; private set; } = true;
-    public bool TtCutoffHistory { get; private set; } = true;
+    public bool TtCutoffHistory { get; private set; }
     public bool CutoffCountLmrAllNode { get; private set; }
     public bool PvWindowEarly { get; private set; } = true;
     public bool TtRule50Guard { get; private set; }
@@ -291,7 +291,7 @@ public sealed class UciOptions
         output.WriteLine("option name GoodCaptureSlack type check default true");
         output.WriteLine("option name HistoryPruneCounts type check default false");
         output.WriteLine("option name NmpEvalR type check default true");
-        output.WriteLine("option name TtCutoffHistory type check default true");
+        output.WriteLine("option name TtCutoffHistory type check default false");
         output.WriteLine("option name CutoffCountLmrAllNode type check default false");
         output.WriteLine("option name PvWindowEarly type check default true");
         output.WriteLine("option name TtRule50Guard type check default false");

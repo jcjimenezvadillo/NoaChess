@@ -1914,7 +1914,14 @@ public sealed class AlphaBetaSearch
     // previous quiet move (-18.4 over 642, H0).
     // ON since v5.9.16: fixed-node SPRT at 100,000 nodes against v5.9.14,
     // +16.6 +/- 12.2, LLR +3.00, H1 over 1,300 games (2026-09-22).
-    public bool UseTtCutoffHistory = true;
+    // OFF since v6.7.11: at the clock the bonus loses. Off against on at
+    // 10+0.1, one thread, two swapped-order instances pooled, SPRT [0, 4]:
+    // +4.3 +/- 3.4 over 13,197 games on the v6.7.8 tree (H1, LOS 99.3%) and,
+    // run again on the v6.7.10 tree, +15.3 +/- 8.3 over 1,498 games (H1). The
+    // fixed-node gain above, measured against v5.9.14, did not carry over to
+    // today's tree at the clock; whether the bonus costs time or stopped
+    // helping was not separated.
+    public bool UseTtCutoffHistory = false;
     // No FailHighDamping. The reference pulls a non-decisive fail-high toward
     // beta before storing and returning it, (score * depth + beta) /
     // (depth + 1) in the main search and about halfway (441/583 at the
