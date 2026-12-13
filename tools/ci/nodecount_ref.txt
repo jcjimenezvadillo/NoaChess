@@ -1,6 +1,6 @@
-144409
+141841
 
-# Regenerated 2026-12-13 against the 6.7.11 tree (144409: StatScoreLmr, ImprovingAboveBeta and TtCutoffHistory off by default;
+# Regenerated 2026-12-13 against the 6.7.11 tree (141841: TtCutoffHistory off by default, a quiet move that fails high on a transposition-table cutoff no longer earns a history bonus;
 # 150686 at the 6.7.9 and 6.7.10 defaults).
 # Regenerated 2026-12-08 against the 6.7.9 tree (150686: SingularDouble on, a singular hit whose verification falls 36 under the bound extends two plies at a non-PV node;
 # 149960 at the 6.7.8 default).

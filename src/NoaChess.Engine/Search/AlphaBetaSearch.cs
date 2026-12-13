@@ -1338,11 +1338,7 @@ public sealed class AlphaBetaSearch
     // 5C statScore in LMR, faithful formula at consumer scale. Measured
     // 2026-08-29: +20.9 [+7.2, +34.7], LLR +3.24, H1 over 1,099 fixed-node
     // games - on by default since 5.3.0.
-    // OFF since v6.7.11: at the clock it loses, off is +9.5 +/- 6.2 at 10+0.1,
-    // one thread, over 4,924 games in two swapped-order instances pooled (SPRT
-    // [0, 4] H1, LOS 99.9%). Off also skips the history reads of every
-    // LMR-eligible move.
-    public bool UseStatScoreLmr = false;
+    public bool UseStatScoreLmr = true;
 
     // Steer the clock budget by how concentrated the tree is on the best move.
     // Clock mode only, so fixed-depth and fixed-node searches are untouched.
@@ -1855,10 +1851,7 @@ public sealed class AlphaBetaSearch
     // ImprovingAboveBeta): each alone a slow positive that would not close,
     // together +11.8 +/- 9.4, LLR +3.00, H1 over 2,259 fixed-node games against
     // v5.9.12 (2026-09-22).
-    // OFF since v6.7.11: alone at the clock it loses, off is +7.1 +/- 5.1 at
-    // 10+0.1, one thread, over 6,550 games in two swapped-order instances
-    // pooled (SPRT [0, 4] H1, LOS 99.7%).
-    public bool UseImprovingAboveBeta = false;
+    public bool UseImprovingAboveBeta = true;
     // GoodCaptureSlack: in the staged main loop a capture is served with the
     // good ones when SEE >= -captureScore / 18 (reference movepick), not only
     // when SEE >= 0, so a defended BxN is no longer served after every quiet.
@@ -1921,11 +1914,13 @@ public sealed class AlphaBetaSearch
     // previous quiet move (-18.4 over 642, H0).
     // ON since v5.9.16: fixed-node SPRT at 100,000 nodes against v5.9.14,
     // +16.6 +/- 12.2, LLR +3.00, H1 over 1,300 games (2026-09-22).
-    // OFF since v6.7.11: at the clock the same bonus loses, off is +4.3 +/- 3.4
-    // at 10+0.1, one thread, over 13,197 games in two swapped-order instances
-    // pooled (SPRT [0, 4] H1, LOS 99.3%). The fixed-node gain above did not
-    // carry over to the clock, where the history writes on a TT cutoff are
-    // not free.
+    // OFF since v6.7.11: at the clock the bonus loses. Off against on at
+    // 10+0.1, one thread, two swapped-order instances pooled, SPRT [0, 4]:
+    // +4.3 +/- 3.4 over 13,197 games on the v6.7.8 tree (H1, LOS 99.3%) and,
+    // run again on the v6.7.10 tree, +15.3 +/- 8.3 over 1,498 games (H1). The
+    // fixed-node gain above, measured against v5.9.14, did not carry over to
+    // today's tree at the clock; whether the bonus costs time or stopped
+    // helping was not separated.
     public bool UseTtCutoffHistory = false;
     // No FailHighDamping. The reference pulls a non-decisive fail-high toward
     // beta before storing and returning it, (score * depth + beta) /
