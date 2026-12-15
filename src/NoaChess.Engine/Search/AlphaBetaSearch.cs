@@ -2086,6 +2086,13 @@ public sealed class AlphaBetaSearch
     // against off (two swapped-order instances pooled, SPRT [0, 6] H1, LOS 99.8%).
     public bool UseSingularDouble = true;
 
+    // QsFailHighBlend: a quiescence fail-high returns a blend toward beta,
+    // (441 * v + 583 * beta) / 1024 at stand-pat and (462 * v + 562 * beta)
+    // / 1024 at the end of the node (the reference). On by default since
+    // v6.7.12: 10+0.1, one thread, +4.3 +/- 3.0 Elo over 13,252 games against
+    // off (two swapped-order instances pooled, SPRT [0, 6] H1, LOS 100.0%).
+    public bool UseQsFailHighBlend = true;
+
     // Second SMP diversification axis, gated separately so each pays its own
     // way: helpers aspire through progressively wider windows, so the pool
     // stops failing low and high in lockstep and disagrees earlier about
@@ -6194,7 +6201,11 @@ public sealed class AlphaBetaSearch
             }
 
             if (bestScore >= beta)
+            {
+                if (UseQsFailHighBlend && Math.Abs(bestScore) < TbScoreBound)
+                    bestScore = (441 * bestScore + 583 * beta) / 1024;
                 return bestScore;
+            }
             if (bestScore > alpha)
                 alpha = bestScore;
             futilityBase = bestScore + SearchParams.QsFutilityMargin;
@@ -6428,6 +6439,8 @@ public sealed class AlphaBetaSearch
         // here is relative to this ply and the store would need the root
         // distance folded in, which is what ToTT does but only for scores this
         // node actually searched for.
+        if (UseQsFailHighBlend && bestScore > beta && Math.Abs(bestScore) < TbScoreBound)
+            bestScore = (462 * bestScore + 562 * beta) / 1024;
         _tt.Store(board.ZobristKey, 0, ToTT(bestScore, ply), rawEval,
                   bestScore >= beta ? BoundType.LowerBound : BoundType.UpperBound,
                   bestMove, ttPv);

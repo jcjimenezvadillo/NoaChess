@@ -115,6 +115,7 @@ public sealed class UciOptions
     public bool AspFailHighReduce { get; private set; } = true;
     public bool AspRecentreLow { get; private set; } = true;
     public bool SingularDouble { get; private set; } = true;
+    public bool QsFailHighBlend { get; private set; } = true;
     public bool SmpAspDiversify { get; private set; }
     public bool SmpVoteAll { get; private set; }
     public bool CutNodeLmr { get; private set; }
@@ -304,6 +305,7 @@ public sealed class UciOptions
         output.WriteLine("option name AspFailHighReduce type check default true");
         output.WriteLine("option name AspRecentreLow type check default true");
         output.WriteLine("option name SingularDouble type check default true");
+        output.WriteLine("option name QsFailHighBlend type check default true");
         output.WriteLine("option name SmpAspDiversify type check default false");
         output.WriteLine("option name SmpVoteAll type check default false");
         output.WriteLine("option name CutNodeLmr type check default false");
@@ -567,6 +569,9 @@ public sealed class UciOptions
             case "singulardouble" when bool.TryParse(value, out bool sdb):
                 SingularDouble = sdb;
                 return "SingularDouble";
+            case "qsfailhighblend" when bool.TryParse(value, out bool v_qsfailhighblend):
+                QsFailHighBlend = v_qsfailhighblend;
+                return "QsFailHighBlend";
             case "smpaspdiversify" when bool.TryParse(value, out bool sad):
                 SmpAspDiversify = sad;
                 return "SmpAspDiversify";
