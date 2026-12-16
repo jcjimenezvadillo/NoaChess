@@ -15,7 +15,7 @@ namespace NoaChess.Engine;
 // finishing/cancelling one search before starting the next.
 public sealed class ChessEngine
 {
-    public const string Version = "6.7.12";
+    public const string Version = "6.7.13";
 
     private readonly AlphaBetaSearch _search = new(new ClassicalEvaluator());
 
@@ -496,6 +496,8 @@ public sealed class ChessEngine
             h.UseCaptureLmr = _search.UseCaptureLmr;
             h.UseCutNodeLmr = _search.UseCutNodeLmr;
             h.UseCutNodeLmrTtPv = _search.UseCutNodeLmrTtPv;
+            h.UseSingularRfp = _search.UseSingularRfp;
+            h.UsePvQuietPrune = _search.UsePvQuietPrune;
             h.UseStatScoreLmr = _search.UseStatScoreLmr;
             h.UseNodeTimeFactor = _search.UseNodeTimeFactor;
             h.UseEvalStabilityTime = _search.UseEvalStabilityTime;
@@ -967,6 +969,18 @@ public sealed class ChessEngine
     {
         get => _search.UseCutNodeLmrTtPv;
         set => _search.UseCutNodeLmrTtPv = value;
+    }
+
+    public bool UseSingularRfp
+    {
+        get => _search.UseSingularRfp;
+        set => _search.UseSingularRfp = value;
+    }
+
+    public bool UsePvQuietPrune
+    {
+        get => _search.UsePvQuietPrune;
+        set => _search.UsePvQuietPrune = value;
     }
 
     public bool UseNodeTimeFactor
