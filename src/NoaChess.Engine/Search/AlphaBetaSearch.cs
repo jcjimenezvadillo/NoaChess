@@ -1321,11 +1321,11 @@ public sealed class AlphaBetaSearch
             => sorted[Math.Min(sorted.Length - 1, (int)(sorted.Length * q))];
     }
 
-    // The reference's cutNode LMR term, faithful. Measured 2026-08-29: H0,
-    // -10.7 [-23.8, +2.5], LLR -3.49 over 1,077 fixed-node games
-    // (sprt_cutnode.pgn) - third burial, this time with IIR, statScore and
-    // the ttMove sub-term all present. Stays inert.
-    public bool UseCutNodeLmr;
+    // The reference's cutNode LMR term, faithful. Fourth measurement
+    // reopened the burial: at 10+0.1, one thread, +3.5 +/- 2.8 Elo over
+    // 14,865 games against off (SPRT [0, 4] H1, LOS 99.9%). On by default
+    // since v6.7.13.
+    public bool UseCutNodeLmr = true;
 
     // Contingency arm of the term above, read only when UseCutNodeLmr is on:
     // at a cut node the ttPv block takes the reference's full treatment
@@ -1333,7 +1333,22 @@ public sealed class AlphaBetaSearch
     // stored depth that reaches this one) instead of this engine's scaled
     // block. The scaling exists only to keep the ttPv base from flooring our
     // milder reductions, which a node that just took +4026 cannot suffer.
+    // Untested on its own (only UseCutNodeLmr was measured) - stays off.
     public bool UseCutNodeLmrTtPv;
+
+    // SingularRfp: reverse futility also runs inside the singular
+    // verification search. On by default since v6.7.13: 10+0.1, one thread,
+    // +5.6 +/- 4.3 Elo over 6,199 games against off (SPRT [0, 4] H1, LOS 99.7%).
+    public bool UseSingularRfp = true;
+
+    // PvQuietPrune: the forward pruning of quiet moves also runs at PV
+    // nodes. Measured +15.1 +/- 8.1 Elo over 1,871 games against off at
+    // 10+0.1, one thread (SPRT [0, 4] H1, LOS 99.98%), but it breaks
+    // WonBandTieBreakTests/LostBandResistanceTests: at PV nodes it can
+    // prune away the only move that reaches a forced mate or tablebase win
+    // within the tested depth. Left wired but OFF pending a guard (e.g.
+    // skip it near a mate/TB score) - not shipped in v6.7.13.
+    public bool UsePvQuietPrune;
 
     // 5C statScore in LMR, faithful formula at consumer scale. Measured
     // 2026-08-29: +20.9 [+7.2, +34.7], LLR +3.24, H1 over 1,099 fixed-node
@@ -4507,7 +4522,7 @@ public sealed class AlphaBetaSearch
         // 85 x (depth - improving)).
         if (!inCheck && nonPv && depth <= SearchParams.RfpDepth
             && (UsePruneLossGuard ? beta > -TbScoreBound : beta > -MateBound) && beta < MateBound
-            && excluded == Move.None
+            && (excluded == Move.None || UseSingularRfp)
             && pruningEval >= beta
             && pruningEval - SearchParams.RfpMargin * depth + (improving ? SearchParams.RfpImproving : 0)
                - (ply > 0 ? _stackStatScore[ply - 1] : 0) / SearchParams.RfpStatDiv >= beta)
@@ -5138,7 +5153,7 @@ public sealed class AlphaBetaSearch
                         && StaticExchangeEvaluator.Evaluate(board, move) < -85 * depth)
                         continue;
                 }
-                else if (isQuiet && nonPv)
+                else if (isQuiet && (nonPv || UsePvQuietPrune))
                 {
                     int ladCont = prevPiece >= 0
                         ? _contHist[0].Get(prevPiece, prevTo, ladPiece, move.To) : 0;
@@ -5190,7 +5205,7 @@ public sealed class AlphaBetaSearch
             // ---- Forward pruning of quiet moves (shallow, non-PV, not in
             //      check, at least one move already searched so a best move is
             //      guaranteed) ----
-            if (!UsePruningLadder && isQuiet && searched > 0 && nonPv && !inCheck && Math.Abs(alpha) < MateBound
+            if (!UsePruningLadder && isQuiet && searched > 0 && (nonPv || UsePvQuietPrune) && !inCheck && Math.Abs(alpha) < MateBound
                 && (!UsePruneLossGuard || bestScore > -TbScoreBound))
             {
                 // Late move pruning: once enough quiet moves have been tried at

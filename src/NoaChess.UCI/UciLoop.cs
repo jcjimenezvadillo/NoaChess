@@ -1147,6 +1147,10 @@ public sealed class UciLoop
             _engine.UseCutNodeLmr = _options.CutNodeLmr;
         if (changed == "CutNodeLmrTtPv")
             _engine.UseCutNodeLmrTtPv = _options.CutNodeLmrTtPv;
+        if (changed == "SingularRfp")
+            _engine.UseSingularRfp = _options.SingularRfp;
+        if (changed == "PvQuietPrune")
+            _engine.UsePvQuietPrune = _options.PvQuietPrune;
         if (changed == "FailLowCorrection")
             _engine.UseFailLowCorrection = _options.FailLowCorrection;
         if (changed == "DynamicAspiration")
