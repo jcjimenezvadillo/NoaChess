@@ -1,5 +1,8 @@
-180042
+175924
 
+# Regenerated 2026-12-22 against the 6.7.15 tree (175924: CaptureSeePruneDeep on by default, SEE
+# pruning of captures at every depth scaled by capture history;
+# 180042 at the 6.7.14 default).
 # Regenerated 2026-12-22 against the 6.7.14 tree (180042: PriorFailLowBonus on by default, a quiet
 # move whose parent failed low earns butterfly and continuation history;
 # 141841 at the 6.7.11 through 6.7.13 defaults).
