@@ -71,7 +71,7 @@ public sealed class UciOptions
     public bool QuietSeePrune { get; private set; } = true;
     public bool PriorFailLowBonus { get; private set; } = true;
     public bool HindsightDepth { get; private set; } = true;
-    public bool CaptureSeePruneDeep { get; private set; }
+    public bool CaptureSeePruneDeep { get; private set; } = true;
     public int CaptureSeeHistK { get; private set; } = 42;
     // Percent multiplier on the clock optimum (see TimeManager.FromClock).
     public int TimeScale { get; private set; } = 100;
@@ -277,7 +277,7 @@ public sealed class UciOptions
         output.WriteLine("option name QuietSeePrune type check default true");
         output.WriteLine("option name PriorFailLowBonus type check default true");
         output.WriteLine("option name HindsightDepth type check default true");
-        output.WriteLine("option name CaptureSeePruneDeep type check default false");
+        output.WriteLine("option name CaptureSeePruneDeep type check default true");
         output.WriteLine("option name CaptureSeeHistK type spin default 42 min 0 max 1024");
         output.WriteLine("option name TimeScale type spin default 100 min 50 max 200");
         output.WriteLine("option name PickerCheckBonus type spin default 4096 min 0 max 65536");

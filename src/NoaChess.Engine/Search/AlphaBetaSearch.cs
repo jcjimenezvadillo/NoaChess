@@ -1759,8 +1759,10 @@ public sealed class AlphaBetaSearch
     // the margin by 63 cp at p90 and 116 at p99; the term is live and 42
     // stays. 88% of those values are positive, so it mostly spares.
     // First form (75 per ply, no history term, |alpha| guard): -1.7 +/- 9.3,
-    // H0 over 2,610 fixed-node games, 2026-09-08.
-    public bool UseCaptureSeePruneDeep = false;
+    // H0 over 2,610 fixed-node games, 2026-09-08. This second form: ON since
+    // v6.7.15, +8.0 +/- 5.4 Elo, LLR +3.16, H1 over 3,908 games at 10+0.1,
+    // one thread, two swapped-order instances pooled.
+    public bool UseCaptureSeePruneDeep = true;
     public int CaptureSeeHistK = 42;
 
     // Continuation-keyed correction of the quiescence stand-pat. With the
