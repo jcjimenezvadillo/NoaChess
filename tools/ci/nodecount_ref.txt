@@ -1,5 +1,8 @@
-141841
+180042
 
+# Regenerated 2026-12-22 against the 6.7.14 tree (180042: PriorFailLowBonus on by default, a quiet
+# move whose parent failed low earns butterfly and continuation history;
+# 141841 at the 6.7.11 through 6.7.13 defaults).
 # Regenerated 2026-12-13 against the 6.7.11 tree (141841: TtCutoffHistory off by default, a quiet move that fails high on a transposition-table cutoff no longer earns a history bonus;
 # 150686 at the 6.7.9 and 6.7.10 defaults).
 # Regenerated 2026-12-08 against the 6.7.9 tree (150686: SingularDouble on, a singular hit whose verification falls 36 under the bound extends two plies at a non-PV node;
