@@ -69,7 +69,7 @@ public sealed class UciOptions
     public bool RootScoreOrdering { get; private set; }
     public bool LmpAllDepths { get; private set; } = true;
     public bool QuietSeePrune { get; private set; } = true;
-    public bool PriorFailLowBonus { get; private set; }
+    public bool PriorFailLowBonus { get; private set; } = true;
     public bool HindsightDepth { get; private set; } = true;
     public bool CaptureSeePruneDeep { get; private set; }
     public int CaptureSeeHistK { get; private set; } = 42;
@@ -275,7 +275,7 @@ public sealed class UciOptions
         output.WriteLine("option name RootScoreOrdering type check default false");
         output.WriteLine("option name LmpAllDepths type check default true");
         output.WriteLine("option name QuietSeePrune type check default true");
-        output.WriteLine("option name PriorFailLowBonus type check default false");
+        output.WriteLine("option name PriorFailLowBonus type check default true");
         output.WriteLine("option name HindsightDepth type check default true");
         output.WriteLine("option name CaptureSeePruneDeep type check default false");
         output.WriteLine("option name CaptureSeeHistK type spin default 42 min 0 max 1024");
