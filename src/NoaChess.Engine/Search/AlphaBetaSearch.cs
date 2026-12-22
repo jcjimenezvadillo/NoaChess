@@ -1662,7 +1662,6 @@ public sealed class AlphaBetaSearch
     // over 1,657 games (sprt_quietseeprune_100k). ON since v5.8.2.
     public bool UseQuietSeePrune = true;
 
-    // ---- Audit options of 2026-09-08 (sixth pass), all OFF until measured ----
     // PriorFailLowBonus: when a node fails low, the quiet move that led to it
     // did its job for the parent and earns butterfly and continuation history
     // (reference step 20, 'bonus for prior quiet countermove that caused the
@@ -1678,7 +1677,9 @@ public sealed class AlphaBetaSearch
     // terms (move count from _stackMoveCount), the statScore divisor at
     // 0.28x, and the amounts re-expressed as the reference's fail-low to
     // cutoff ratios on our depth^2 currency.
-    public bool UsePriorFailLowBonus = false;
+    // ON since v6.7.14: +11.1 +/- 6.6 Elo, LLR +3.17, H1 over 2,452 games at
+    // 10+0.1, one thread, two swapped-order instances pooled.
+    public bool UsePriorFailLowBonus = true;
     // LmrDeeperResearch: removed, see the HindsightReset tombstone below.
     // RfpTtMoveGuard: removed, see the reverse futility site.
     // LmpCountAllMoves: removed, see the LmpCountsPruned tombstone below.
