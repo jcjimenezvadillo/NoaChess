@@ -62,7 +62,7 @@ public sealed class UciOptions
     public bool RepetitionStrictWhenWorse { get; private set; } = true;
     // ...where "worse" also reads the previous search's score (see AlphaBetaSearch.RepetitionHintScore).
     public bool RepetitionSearchHint { get; private set; } = true;
-    public bool NmpNonPvOnly { get; private set; }
+    public bool NmpNonPvOnly { get; private set; } = true;
     public bool NmpCutNodeOnly { get; private set; }
     public bool TtEvalRefine { get; private set; } = true;
     public bool TtKeepMoveOnFailLow { get; private set; } = true;
@@ -268,7 +268,7 @@ public sealed class UciOptions
         output.WriteLine("option name RepetitionAfterRoot type check default false");
         output.WriteLine("option name RepetitionStrictWhenWorse type check default true");
         output.WriteLine("option name RepetitionSearchHint type check default true");
-        output.WriteLine("option name NmpNonPvOnly type check default false");
+        output.WriteLine("option name NmpNonPvOnly type check default true");
         output.WriteLine("option name NmpCutNodeOnly type check default false");
         output.WriteLine("option name TtEvalRefine type check default true");
         output.WriteLine("option name TtKeepMoveOnFailLow type check default true");
