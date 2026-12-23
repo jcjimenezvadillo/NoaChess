@@ -1588,7 +1588,10 @@ public sealed class AlphaBetaSearch
     // the tree), and, after NmpEvalR shipped in v5.9.13 and turned the option
     // into a +4.1% node toll, flat again, +2.1 +/- 13.3 over 1,190 games on
     // 2026-09-23. The PV-node probes carry about 72% of NmpEvalR's saving.
-    public bool UseNmpNonPvOnly = false;
+    // ON since v6.7.16: +5.6 +/- 4.3 Elo, LLR +3.06, H1 over 6,155 games at
+    // 10+0.1, one thread, two swapped-order instances pooled - the first
+    // measurement of this option at the clock.
+    public bool UseNmpNonPvOnly = true;
     // NmpCutNodeOnly: the reference's own node condition, which is stricter
     // than "off the PV" - it nulls only at EXPECTED CUT nodes, so the all
     // nodes of a non-PV subtree keep their probes. Read with the shipped R
