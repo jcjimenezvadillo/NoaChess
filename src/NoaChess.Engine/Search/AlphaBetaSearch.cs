@@ -1639,8 +1639,11 @@ public sealed class AlphaBetaSearch
     // Order the root moves by the previous iteration's fail-soft scores
     // (best first, then by how close each came) instead of by the generic
     // picker every iteration. Bench at depth 12: +3.4% nodes, so the picker's
-    // order is the better one here; kept as an option for the record.
-    public bool UseRootScoreOrdering = false;
+    // order is the better one here; kept as an option for the record. ON
+    // since v6.7.17: +6.0 +/- 4.6 Elo, LLR +2.97, H1 over 5,659 games at
+    // 10+0.1, one thread, two swapped-order instances pooled - the node
+    // bench did not predict the clock result.
+    public bool UseRootScoreOrdering = true;
 
 
     // Late move pruning at EVERY depth (reference moveCountPruning), not only

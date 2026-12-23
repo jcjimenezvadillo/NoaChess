@@ -66,7 +66,7 @@ public sealed class UciOptions
     public bool NmpCutNodeOnly { get; private set; }
     public bool TtEvalRefine { get; private set; } = true;
     public bool TtKeepMoveOnFailLow { get; private set; } = true;
-    public bool RootScoreOrdering { get; private set; }
+    public bool RootScoreOrdering { get; private set; } = true;
     public bool LmpAllDepths { get; private set; } = true;
     public bool QuietSeePrune { get; private set; } = true;
     public bool PriorFailLowBonus { get; private set; } = true;
@@ -272,7 +272,7 @@ public sealed class UciOptions
         output.WriteLine("option name NmpCutNodeOnly type check default false");
         output.WriteLine("option name TtEvalRefine type check default true");
         output.WriteLine("option name TtKeepMoveOnFailLow type check default true");
-        output.WriteLine("option name RootScoreOrdering type check default false");
+        output.WriteLine("option name RootScoreOrdering type check default true");
         output.WriteLine("option name LmpAllDepths type check default true");
         output.WriteLine("option name QuietSeePrune type check default true");
         output.WriteLine("option name PriorFailLowBonus type check default true");
