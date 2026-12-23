@@ -1,5 +1,8 @@
-175924
+174908
 
+# Regenerated 2026-12-23 against the 6.7.16 tree (174908: NmpNonPvOnly on by default, null-move
+# pruning restricted off the principal variation;
+# 175924 at the 6.7.15 default).
 # Regenerated 2026-12-22 against the 6.7.15 tree (175924: CaptureSeePruneDeep on by default, SEE
 # pruning of captures at every depth scaled by capture history;
 # 180042 at the 6.7.14 default).
