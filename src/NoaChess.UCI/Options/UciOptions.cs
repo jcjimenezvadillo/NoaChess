@@ -55,7 +55,7 @@ public sealed class UciOptions
     public bool EasyMoveFiftyGuard { get; private set; } = true;
     // Break ties between equal-scored root moves in drawn positions (see AlphaBetaSearch).
     public bool DrawTieBreak { get; private set; }
-    public bool SmpOvershootTaper { get; private set; }
+    public bool SmpOvershootTaper { get; private set; } = true;
     // The 2026-09-08 audit switches (see AlphaBetaSearch for each one).
     public bool RepetitionAfterRoot { get; private set; }
     // The reference repetition rule only while the root is worse (see AlphaBetaSearch.UseRepetitionStrictWhenWorse).
@@ -264,7 +264,7 @@ public sealed class UciOptions
         output.WriteLine("option name TtNoPvCutoff type check default true");
         output.WriteLine("option name EasyMoveFiftyGuard type check default true");
         output.WriteLine("option name DrawTieBreak type check default false");
-        output.WriteLine("option name SmpOvershootTaper type check default false");
+        output.WriteLine("option name SmpOvershootTaper type check default true");
         output.WriteLine("option name RepetitionAfterRoot type check default false");
         output.WriteLine("option name RepetitionStrictWhenWorse type check default true");
         output.WriteLine("option name RepetitionSearchHint type check default true");
