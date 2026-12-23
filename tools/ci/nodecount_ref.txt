@@ -1,5 +1,8 @@
-174908
+180064
 
+# Regenerated 2026-12-23 against the 6.7.17 tree (180064: RootScoreOrdering on by default, root
+# moves ordered by the previous iteration's fail-soft scores instead of by the generic picker;
+# 174908 at the 6.7.16 default).
 # Regenerated 2026-12-23 against the 6.7.16 tree (174908: NmpNonPvOnly on by default, null-move
 # pruning restricted off the principal variation;
 # 175924 at the 6.7.15 default).
