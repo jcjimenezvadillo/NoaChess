@@ -1397,8 +1397,11 @@ public sealed class AlphaBetaSearch
     private bool _relaunch;
 
     // Shrink the mid-iteration overshoot allowance as threads are added, so
-    // the licence matches the stop granularity. No effect at one thread.
-    public bool UseSmpOvershootTaper = false;
+    // the licence matches the stop granularity. No effect at one thread. ON
+    // since v6.7.18: +8.4 +/- 5.6 Elo, LLR +3.15, H1 over 3,212 games at
+    // 20+0.2, two threads, two swapped-order instances pooled - the first
+    // measurement of this option at the clock, at any thread count.
+    public bool UseSmpOvershootTaper = true;
 
     // Suspend the easy-move cut when the fifty-move counter is high, which is
     // where conversion needs precision (see the easy-move block). Clock mode
