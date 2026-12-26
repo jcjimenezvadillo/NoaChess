@@ -1,5 +1,8 @@
 180064
 
+# 6.7.19: LargePages off by default, no change (the option only changes how the transposition
+# table requests memory from the OS, not search behavior; the tree is still 180064, same as
+# 6.7.18).
 # 6.7.18: SmpOvershootTaper on by default, no change (the option has no effect at the single-
 # thread count this bench runs at; its tree is still 180064, same as 6.7.17).
 # Regenerated 2026-12-23 against the 6.7.17 tree (180064: RootScoreOrdering on by default, root
