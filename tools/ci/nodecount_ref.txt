@@ -1,5 +1,8 @@
 180064
 
+# 6.7.20: Tune_TtCutHistMul 9 -> 12 by default, no change (re-verified against the built exe with
+# tools/ci/check_nodecount.ps1; the classical-evaluator bench's positions and depth do not
+# exercise enough non-PV TT cutoffs for the heavier history bonus to reorder moves).
 # 6.7.19: LargePages off by default, no change (the option only changes how the transposition
 # table requests memory from the OS, not search behavior; the tree is still 180064, same as
 # 6.7.18).
