@@ -145,7 +145,9 @@ public static class SearchParams
     public static int StatScoreOffset = 1250;
     // History credit for a TT move that cut off at a non-PV node:
     // (min(depth^2, TtCutHistCap) * TtCutHistMul + 8) / 16.
-    public static int TtCutHistMul = 9;
+    // 12 since v6.7.20: +16.8 +/- 8.7 Elo, LLR +3.00, H1 over 1,491 games at 10+0.1, one
+    // thread, two swapped-order instances pooled (was 9).
+    public static int TtCutHistMul = 12;
     public static int TtCutHistCap = 36;
     // Hindsight depth: a parent reduced by at least HindsightUpRed plies whose
     // eval fell adds a ply; a reduced parent whose eval rose by more than
