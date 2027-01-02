@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 2027-01-02 (v6.7.23) - the helper threads' best-move changes are counted per search
+
+**One bug fix, only with several threads.** The net (`wide512s1`) is unchanged; one-thread play is identical and the CI node count stays at 141713; 534 tests.
+
+- **Time management with several threads.** The helpers' best-move change totals were not zeroed with their other counters before a new search, so the main thread could read a total left over from the previous move, and it also added the totals of helpers that were not searching. They are now zeroed before the helpers are woken and only the helpers of the current search are counted.
+
+**Measurement.** Against v6.7.22 at 10+0.1, four threads, two swapped-order instances pooled: +4.2 +/- 9.0 Elo over 1,173 games (non-regression SPRT [-8, 0] passed, LLR 3.09), no time or engine-fault losses on either side.
+
 ## 2027-01-02 (v6.7.22) - horizon nodes are counted once; remaining audit fixes
 
 **Bug fixes only.** The net (`wide512s1`) is unchanged and the fixed-depth search is the same tree; the CI node count goes from 180064 to 141713 because the count changed, not the tree; 534 tests.
