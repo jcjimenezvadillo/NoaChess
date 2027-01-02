@@ -251,6 +251,7 @@ public sealed class NnueAccumulatorStack
         int theirs = ours ^ 1;
         child.Valid[ours] = parent.Valid[ours] && mover != PieceType.King;
         child.Valid[theirs] = parent.Valid[theirs];
+        child.UseOwnArrays();
         child.Computed[0] = false;
         child.Computed[1] = false;
     }
@@ -268,6 +269,7 @@ public sealed class NnueAccumulatorStack
         NnueAccumulator child = _stack[++_top];
         child.Valid[0] = parent.Valid[0];
         child.Valid[1] = parent.Valid[1];
+        child.UseOwnArrays();
         child.Computed[0] = false;
         child.Computed[1] = false;
 
@@ -536,10 +538,12 @@ public sealed class NnueAccumulatorStack
         // crossed makes a parent that never evaluates pay exactly once for all
         // of its children.
         //
-        // The commonest level - a non-king move on a net with no threats and
-        // no psqt head - is written in ONE pass from its parent (FusedFrom)
-        // instead of a copy followed by a patch of the copy. King moves,
-        // castling and null moves keep the general path below.
+        // On a net with no threats and no psqt head a move is written in ONE
+        // pass from its parent (FusedFrom) instead of a copy followed by a
+        // patch of the copy, and a null move borrows the parent's array. That
+        // includes the opponent's king moves: its own king's perspective is
+        // invalid and never gets here, so for this one the king is an ordinary
+        // feature. Castling adds one in-place pass for the rook.
         bool fused = !_network.UsesThreats && _network.PsqtBuckets == 0
                      && System.Runtime.Intrinsics.X86.Avx2.IsSupported
                      && _network.FtOutputs % System.Runtime.Intrinsics.Vector256<short>.Count == 0;
@@ -547,9 +551,15 @@ public sealed class NnueAccumulatorStack
         for (int i = src + 1; i <= _top; i++)
         {
             NnueAccumulator level = _stack[i];
-            if (fused && !_pending[i].IsNull && _pending[i].Mover != PieceType.King)
+            if (fused)
             {
                 ref Pending pf = ref _pending[i];
+                if (pf.IsNull)
+                {
+                    level.ShareFrom(_stack[i - 1], p);
+                    level.Computed[p] = true;
+                    continue;
+                }
                 NnueProfiling.CountPendingApplied();
                 Color them = Board.OppositeColor(pf.Us);
                 int sub2 = pf.Victim != PieceType.None
@@ -559,6 +569,12 @@ public sealed class NnueAccumulatorStack
                     NnueFeatureIndex.Index(perspective, kingSquare, pf.Us, pf.Landed, pf.To),
                     NnueFeatureIndex.Index(perspective, kingSquare, pf.Us, pf.Mover, pf.From),
                     sub2);
+                if (pf.IsCastle)
+                {
+                    level.MoveFeature(_network, perspective,
+                        removeIndex: NnueFeatureIndex.Index(perspective, kingSquare, pf.Us, PieceType.Rook, pf.RookFrom),
+                        addIndex: NnueFeatureIndex.Index(perspective, kingSquare, pf.Us, PieceType.Rook, pf.RookTo));
+                }
                 level.Computed[p] = true;
                 continue;
             }

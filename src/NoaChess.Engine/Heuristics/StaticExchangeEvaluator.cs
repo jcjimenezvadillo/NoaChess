@@ -28,17 +28,9 @@ public static class StaticExchangeEvaluator
     // Fast check: does this capture lose more than 'threshold' centipawns?
     // Shortcut first: capturing an equal-or-higher-valued victim can never
     // lose material (worst case: victim won, attacker lost, net >= 0), so
-    // the full swap algorithm - comparatively expensive, and this is called
+    // the exchange itself - comparatively expensive, and this is called
     // for every capture at every node - only runs for "upward" captures
     // like QxP or RxN.
-    //
-    // A threshold-only variant with early exits (the reference's see_ge) was
-    // written and reverted on 2026-08-07: it passed an exhaustive equivalence
-    // test against Evaluate (160 positions, every pseudo-legal move, eleven
-    // thresholds, ~70k comparisons) and STILL changed the search's node count
-    // by 1.8%. Worth about 1% NPS, so not worth shipping a behaviour change
-    // nobody could explain. Anyone retrying it: the node bench is the oracle,
-    // not the unit test.
     public static bool LosesAtLeast(Board board, Move move, int threshold = 0)
     {
         if (move.IsPromotion)
@@ -51,7 +43,96 @@ public static class StaticExchangeEvaluator
         if (Value[(int)victim] >= Value[(int)board.PieceTypeAt(move.From)])
             return false;
 
-        return Evaluate(board, move) < -threshold;
+        return !IsAtLeast(board, move, -threshold);
+    }
+
+    // Same answer as Evaluate(board, move) >= threshold, without building the
+    // gain list: one running balance against the threshold, stopping as soon
+    // as the side to move can no longer change the outcome. Every caller that
+    // only compares the exchange with a bound belongs here; Evaluate remains
+    // for the ones that need the number.
+    public static bool IsAtLeast(Board board, Move move, int threshold)
+    {
+        int to = move.To;
+
+        // Same optimistic convention as Evaluate.
+        if (move.IsPromotion)
+            return Value[(int)(move.IsCapture ? board.PieceTypeAt(to) : PieceType.Pawn)] >= threshold;
+
+        PieceType victim = move.Flag == MoveFlag.EnPassant
+            ? PieceType.Pawn
+            : board.PieceTypeAt(to);
+
+        // Even keeping the victim for free is not enough.
+        int balance = Value[(int)victim] - threshold;
+        if (balance < 0)
+            return false;
+
+        // Even losing the mover for nothing is still enough.
+        PieceType mover = board.PieceTypeAt(move.From);
+        balance = Value[(int)mover] - balance;
+        if (balance <= 0)
+            return true;
+
+        ulong occupancy = board.AllOccupancy ^ Bitboard.SquareBB(move.From);
+        if (move.Flag == MoveFlag.EnPassant)
+            occupancy ^= Bitboard.SquareBB(board.SideToMove == Color.White ? to - 8 : to + 8);
+
+        ulong queens = board.Pieces(Color.White, PieceType.Queen)
+                     | board.Pieces(Color.Black, PieceType.Queen);
+        ulong bishopLike = board.Pieces(Color.White, PieceType.Bishop)
+                         | board.Pieces(Color.Black, PieceType.Bishop) | queens;
+        ulong rookLike = board.Pieces(Color.White, PieceType.Rook)
+                       | board.Pieces(Color.Black, PieceType.Rook) | queens;
+        ulong attackers =
+              (Attacks.Pawn(Color.Black, to) & board.Pieces(Color.White, PieceType.Pawn))
+            | (Attacks.Pawn(Color.White, to) & board.Pieces(Color.Black, PieceType.Pawn))
+            | (Attacks.Knight(to) & (board.Pieces(Color.White, PieceType.Knight)
+                                   | board.Pieces(Color.Black, PieceType.Knight)))
+            | (Attacks.King(to) & (board.Pieces(Color.White, PieceType.King)
+                                 | board.Pieces(Color.Black, PieceType.King)))
+            | (Attacks.Bishop(to, occupancy) & bishopLike)
+            | (Attacks.Rook(to, occupancy) & rookLike);
+
+        Color side = Board.OppositeColor(board.SideToMove);
+        // The answer if the side to move has to stop here.
+        bool result = true;
+
+        while (true)
+        {
+            attackers &= occupancy;
+            ulong ours = attackers & board.Occupancy(side);
+            if (ours == 0)
+                break;
+            result = !result;
+
+            // Recapture with the least valuable attacker.
+            int type = 0;
+            ulong candidates = ours & board.Pieces(side, PieceType.Pawn);
+            while (candidates == 0)
+                candidates = ours & board.Pieces(side, (PieceType)(++type));
+
+            // This side cannot get back on the right side of the bound even if
+            // its attacker is lost for nothing: it keeps what it has.
+            balance = Value[type] - balance;
+            if (balance < (result ? 1 : 0))
+                break;
+
+            occupancy ^= candidates & (~candidates + 1); // Lowest bit.
+            side = Board.OppositeColor(side);
+
+            // Uncover the slider behind the piece that just left its line.
+            // A knight stands on no line through the square.
+            if (type != (int)PieceType.Knight)
+            {
+                if (type != (int)PieceType.Rook)
+                    attackers |= Attacks.Bishop(to, occupancy) & bishopLike;
+                if (type >= (int)PieceType.Rook)
+                    attackers |= Attacks.Rook(to, occupancy) & rookLike;
+            }
+        }
+
+        return result;
     }
 
     // Net material gain (in centipawns, from the mover's point of view) of

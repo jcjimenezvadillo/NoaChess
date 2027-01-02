@@ -21,6 +21,11 @@ public sealed class NnueAccumulator
     // [perspective, ftOutputs] - White = 0, Black = 1.
     public readonly short[][] Values;
 
+    // The arrays this accumulator owns. Values[p] normally points at them; a
+    // null-move level of the lazy stack borrows its parent's array instead of
+    // copying it (see ShareFrom) and takes its own back on the next push.
+    private readonly short[][] _own;
+
     // Psqt head lane, [perspective * MaxPsqtBuckets + bucket]. Fixed-size so
     // no constructor call site changes; 64 bytes per accumulator is noise
     // against the 2 x ftOutputs shorts above. All zero for nets without a
@@ -44,6 +49,19 @@ public sealed class NnueAccumulator
     {
         // 64-byte aligned: see NnueAlignedArrays.
         Values = [NnueAlignedArrays.Allocate<short>(ftOutputs), NnueAlignedArrays.Allocate<short>(ftOutputs)];
+        _own = [Values[0], Values[1]];
+    }
+
+    // 'perspective' of this level is identical to the parent's (null move).
+    // The parent's array cannot change while this level is on the stack, and
+    // UseOwnArrays runs before this level is ever written again.
+    public void ShareFrom(NnueAccumulator parent, int perspective)
+        => Values[perspective] = parent.Values[perspective];
+
+    public void UseOwnArrays()
+    {
+        Values[0] = _own[0];
+        Values[1] = _own[1];
     }
 
     // Full recomputation of one perspective from the board (the reference

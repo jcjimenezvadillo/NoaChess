@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 2027-01-02 (v6.7.25) - the same search, about 4-6% faster
+
+**Speed only.** The net (`wide512s1`) is unchanged and the fixed-depth search is the same tree: the CI node count stays at 122891; 540 tests.
+
+- **Move generation.** The in-check answer is cached per position, the king-safety test runs only for moves that can expose the king, flatter sliding-attack tables, cheaper make and unmake.
+- **Move ordering and exchanges.** Captures are tested for losing material only when they are about to be searched, comparisons use an early-exit exchange test, quiescence computes each exchange once.
+- **Search.** Horizon nodes go straight to quiescence when nothing needs the main-search preamble; the transposition table and correction tables are prefetched before they are read.
+- **Tablebases, hash clearing and evaluation.** Faster tablebase decoding, a parallel clear of large hash tables and small evaluation clean-ups.
+
+**Measurement.** Measured about 4-6% more nodes per second on the machine used for testing while it was loaded. Against the previous search without these changes (v6.7.23) at 10+0.1, one thread, two swapped-order instances pooled: +10.2 +/- 10.2 Elo over 1,023 games (non-regression SPRT [-6, 0] passed, LLR 2.95), no time or engine-fault losses on either side.
+
 ## 2027-01-02 (v6.7.24) - the aspiration window returns to 21 and its growth to 124
 
 The net (`wide512s1`) is unchanged; the CI node count moves to 122891 (it was 141713); 534 tests.

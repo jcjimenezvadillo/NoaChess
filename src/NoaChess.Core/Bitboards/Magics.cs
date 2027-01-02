@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 
 namespace NoaChess.Core;
@@ -32,9 +34,12 @@ public static class Magics
         public ulong Mask;          // Relevant blocker squares for this square.
         public ulong Magic;         // The multiplier.
         public int Shift;           // 64 - popcount(Mask).
-        public ulong[] Attacks;     // Attack table indexed by the magic product.
-        public ulong[]? PextAttacks; // Attack table indexed by PEXT(occ, Mask); null without BMI2.
+        public int Offset;          // First slot of this square in the flat attack table.
     }
+
+    // Table sizes: the sum over the squares of 2^popcount(mask).
+    private const int RookTableSize = 102400;
+    private const int BishopTableSize = 5248;
 
     private static readonly MagicEntry[] RookTable = new MagicEntry[64];
     private static readonly MagicEntry[] BishopTable = new MagicEntry[64];
@@ -107,100 +112,136 @@ public static class Magics
         0x929A000440A50308UL, 0x41801040826C0110UL, 0x0140C01081010101UL, 0xC0A0012206040EA0UL,
     ];
 
+    // One contiguous attack table per piece, in the layout this CPU uses
+    // (PEXT index or magic product), each square at its entry's Offset.
+    private static readonly ulong[] RookData;
+    private static readonly ulong[] BishopData;
+
     static Magics()
     {
-        for (int sq = 0; sq < 64; sq++)
-        {
-            RookTable[sq] = BuildEntry(sq, RookDirections, RookMagics[sq]);
-            BishopTable[sq] = BuildEntry(sq, BishopDirections, BishopMagics[sq]);
-        }
+        FillEntries(RookTable, RookDirections, RookMagics, RookTableSize);
+        FillEntries(BishopTable, BishopDirections, BishopMagics, BishopTableSize);
+        RookData = BuildTable(RookTable, RookDirections, RookTableSize, UsePext);
+        BishopData = BuildTable(BishopTable, BishopDirections, BishopTableSize, UsePext);
     }
 
     public static ulong RookAttacks(int square, ulong occupancy)
     {
         ref MagicEntry e = ref RookTable[square];
-        if (UsePext)
-            return e.PextAttacks![(int)Bmi2.X64.ParallelBitExtract(occupancy, e.Mask)];
-        return e.Attacks[((occupancy & e.Mask) * e.Magic) >> e.Shift];
+        nint index = UsePext
+            ? (nint)Bmi2.X64.ParallelBitExtract(occupancy, e.Mask)
+            : (nint)(((occupancy & e.Mask) * e.Magic) >> e.Shift);
+        // The index has at most popcount(Mask) bits, so it stays in the table.
+        return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(RookData), e.Offset + index);
     }
 
     public static ulong BishopAttacks(int square, ulong occupancy)
     {
         ref MagicEntry e = ref BishopTable[square];
-        if (UsePext)
-            return e.PextAttacks![(int)Bmi2.X64.ParallelBitExtract(occupancy, e.Mask)];
-        return e.Attacks[((occupancy & e.Mask) * e.Magic) >> e.Shift];
+        nint index = UsePext
+            ? (nint)Bmi2.X64.ParallelBitExtract(occupancy, e.Mask)
+            : (nint)(((occupancy & e.Mask) * e.Magic) >> e.Shift);
+        return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(BishopData), e.Offset + index);
     }
 
     // Explicit single-path lookups so tests can cross-validate BOTH paths on
     // any BMI2 machine - a Zen+/Zen2 box never takes the PEXT branch in
-    // production (UsePext is false there), yet must still verify it.
-    public static bool PextTablesBuilt => RookTable[0].PextAttacks is not null;
+    // production (UsePext is false there), yet must still verify it. The layout
+    // production does not use is only built when one of these is first called.
+    public static bool PextTablesBuilt => Bmi2.X64.IsSupported;
+
+    private static class MagicLayout
+    {
+        public static readonly ulong[] Rook =
+            UsePext ? BuildTable(RookTable, RookDirections, RookTableSize, pext: false) : RookData;
+        public static readonly ulong[] Bishop =
+            UsePext ? BuildTable(BishopTable, BishopDirections, BishopTableSize, pext: false) : BishopData;
+    }
+
+    private static class PextLayout
+    {
+        public static readonly ulong[] Rook =
+            UsePext ? RookData : BuildTable(RookTable, RookDirections, RookTableSize, pext: true);
+        public static readonly ulong[] Bishop =
+            UsePext ? BishopData : BuildTable(BishopTable, BishopDirections, BishopTableSize, pext: true);
+    }
 
     public static ulong RookAttacksPext(int square, ulong occupancy)
     {
         ref MagicEntry e = ref RookTable[square];
-        return e.PextAttacks![(int)Bmi2.X64.ParallelBitExtract(occupancy, e.Mask)];
+        return PextLayout.Rook[e.Offset + (int)Bmi2.X64.ParallelBitExtract(occupancy, e.Mask)];
     }
 
     public static ulong BishopAttacksPext(int square, ulong occupancy)
     {
         ref MagicEntry e = ref BishopTable[square];
-        return e.PextAttacks![(int)Bmi2.X64.ParallelBitExtract(occupancy, e.Mask)];
+        return PextLayout.Bishop[e.Offset + (int)Bmi2.X64.ParallelBitExtract(occupancy, e.Mask)];
     }
 
     public static ulong RookAttacksMagic(int square, ulong occupancy)
     {
         ref MagicEntry e = ref RookTable[square];
-        return e.Attacks[((occupancy & e.Mask) * e.Magic) >> e.Shift];
+        return MagicLayout.Rook[e.Offset + (int)(((occupancy & e.Mask) * e.Magic) >> e.Shift)];
     }
 
     public static ulong BishopAttacksMagic(int square, ulong occupancy)
     {
         ref MagicEntry e = ref BishopTable[square];
-        return e.Attacks[((occupancy & e.Mask) * e.Magic) >> e.Shift];
+        return MagicLayout.Bishop[e.Offset + (int)(((occupancy & e.Mask) * e.Magic) >> e.Shift)];
     }
 
-    private static MagicEntry BuildEntry(int square, (int df, int dr)[] directions, ulong magic)
+    private static void FillEntries(MagicEntry[] entries, (int df, int dr)[] directions,
+                                    ulong[] magics, int tableSize)
     {
-        // Relevant mask: ray squares EXCLUDING the board edge - a blocker on
-        // the last square of a ray changes nothing (the ray ends there anyway),
-        // so edge squares would only waste table space.
-        ulong mask = RelevantMask(square, directions);
-        int bits = Bitboard.PopCount(mask);
-        int shift = 64 - bits;
-        int tableSize = 1 << bits;
-
-        // Enumerate every blocker subset of the mask (Carry-Rippler trick) and
-        // precompute its true attack set by ray walking (the slow reference
-        // implementation is only used here, at startup).
-        var attacks = new ulong[tableSize];
-        var filled = new bool[tableSize];
-        ulong[]? pextAttacks = Bmi2.X64.IsSupported ? new ulong[tableSize] : null;
-        ulong subset = 0;
-        for (int i = 0; i < tableSize; i++)
+        int offset = 0;
+        for (int square = 0; square < 64; square++)
         {
-            ulong reference = RayAttacks(square, subset, directions);
-            int index = (int)((subset * magic) >> shift);
-            if (filled[index] && attacks[index] != reference)
-                throw new InvalidOperationException($"Magic 0x{magic:X16} collides on square {square}.");
-            filled[index] = true;
-            attacks[index] = reference;
-
-            // PEXT layout of the same data: the extracted mask bits ARE the
-            // index, no magic needed. Built whenever the CPU has BMI2 so
-            // the tests can validate the path even where UsePext is false.
-            if (pextAttacks is not null)
-                pextAttacks[(int)Bmi2.X64.ParallelBitExtract(subset, mask)] = reference;
-
-            subset = (subset - mask) & mask; // Next subset of 'mask'.
+            // Relevant mask: ray squares EXCLUDING the board edge - a blocker on
+            // the last square of a ray changes nothing (the ray ends there anyway),
+            // so edge squares would only waste table space.
+            ulong mask = RelevantMask(square, directions);
+            int bits = Bitboard.PopCount(mask);
+            entries[square] = new MagicEntry
+            {
+                Mask = mask, Magic = magics[square], Shift = 64 - bits, Offset = offset,
+            };
+            offset += 1 << bits;
         }
 
-        return new MagicEntry
+        // The lookups above read without a bounds check.
+        if (offset != tableSize)
+            throw new InvalidOperationException($"Expected {tableSize} attack slots, got {offset}.");
+    }
+
+    // Enumerates every blocker subset of each mask (Carry-Rippler trick) and
+    // stores its true attack set by ray walking (the slow reference
+    // implementation is only used here, at startup). 'pext' selects the layout:
+    // the extracted mask bits ARE the index, no magic needed.
+    private static ulong[] BuildTable(MagicEntry[] entries, (int df, int dr)[] directions,
+                                      int tableSize, bool pext)
+    {
+        var table = new ulong[tableSize];
+        var filled = new bool[tableSize];
+        for (int square = 0; square < 64; square++)
         {
-            Mask = mask, Magic = magic, Shift = shift,
-            Attacks = attacks, PextAttacks = pextAttacks,
-        };
+            MagicEntry e = entries[square];
+            ulong subset = 0;
+            do
+            {
+                ulong reference = RayAttacks(square, subset, directions);
+                int index = e.Offset + (pext
+                    ? (int)Bmi2.X64.ParallelBitExtract(subset, e.Mask)
+                    : (int)((subset * e.Magic) >> e.Shift));
+                if (filled[index] && table[index] != reference)
+                    throw new InvalidOperationException($"Magic 0x{e.Magic:X16} collides on square {square}.");
+                filled[index] = true;
+                table[index] = reference;
+
+                subset = (subset - e.Mask) & e.Mask; // Next subset of the mask.
+            }
+            while (subset != 0);
+        }
+        return table;
     }
 
     private static ulong RelevantMask(int square, (int df, int dr)[] directions)
