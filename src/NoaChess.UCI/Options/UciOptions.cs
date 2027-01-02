@@ -25,6 +25,10 @@ public sealed class UciOptions
     // OFF since v6.7.19: +5.9 +/- 4.5 Elo, LLR +3.01, H1 over 5,754 games at 10+0.1,
     // one thread, two swapped-order instances pooled.
     public bool LargePages { get; private set; } = false;
+    // The network's transformer weights in large pages (same privilege). Until
+    // v6.7.20 "LargePages" switched this too, so turning the table's pages off
+    // in v6.7.19 moved the weights to small pages without measuring them.
+    public bool NnueLargePages { get; private set; } = false;
     public int Threads { get; private set; } = 1;
     public int MoveOverhead { get; private set; } = 30;
     public bool Ponder { get; private set; }
@@ -78,7 +82,7 @@ public sealed class UciOptions
     // Percent multiplier on the clock optimum (see TimeManager.FromClock).
     public int TimeScale { get; private set; } = 100;
     // Move picker magnitudes (see MovePicker.CheckBonus / ThreatEscapeWeight).
-    public int PickerCheckBonus { get; private set; } = 4096;
+    public int PickerCheckBonus { get; private set; } = 16_384;
     public int PickerThreatWeight { get; private set; } = 20;
     // Skip the between-search history halving on a ponderhit relaunch (see AlphaBetaSearch).
     public bool NoDecayOnRelaunch { get; private set; }
@@ -243,10 +247,11 @@ public sealed class UciOptions
     {
         output.WriteLine($"option name Hash type spin default 64 min 1 max {MaxHashMb}");
         output.WriteLine("option name LargePages type check default false");
+        output.WriteLine("option name NnueLargePages type check default false");
         output.WriteLine("option name Threads type spin default 1 min 1 max 32");
         output.WriteLine("option name MoveOverhead type spin default 30 min 0 max 5000");
         output.WriteLine("option name Ponder type check default false");
-        // The embedded model is switched on at the first isready unless the GUI sends false, so true is the real default.
+        // The embedded model is switched on when it loads unless the GUI sends false, so true is the real default.
         output.WriteLine("option name UseNNUE type check default true");
         output.WriteLine("option name EvalFile type string default <empty>");
         output.WriteLine("option name Profile type combo default Default var Default var Bullet var WideWindow var EarlyLmr");
@@ -282,7 +287,7 @@ public sealed class UciOptions
         output.WriteLine("option name CaptureSeePruneDeep type check default true");
         output.WriteLine("option name CaptureSeeHistK type spin default 42 min 0 max 1024");
         output.WriteLine("option name TimeScale type spin default 100 min 50 max 200");
-        output.WriteLine("option name PickerCheckBonus type spin default 4096 min 0 max 65536");
+        output.WriteLine("option name PickerCheckBonus type spin default 16384 min 0 max 65536");
         output.WriteLine("option name PickerThreatWeight type spin default 20 min 0 max 100");
         output.WriteLine("option name NoDecayOnRelaunch type check default false");
         output.WriteLine("option name QsChecks type check default false");
@@ -362,6 +367,10 @@ public sealed class UciOptions
             case "largepages" when bool.TryParse(value, out bool largePages):
                 LargePages = largePages;
                 return "LargePages";
+
+            case "nnuelargepages" when bool.TryParse(value, out bool nnueLargePages):
+                NnueLargePages = nnueLargePages;
+                return "NnueLargePages";
 
             case "threads" when int.TryParse(value, out int threads):
                 Threads = Math.Clamp(threads, 1, 32); // Lazy SMP parallel search.

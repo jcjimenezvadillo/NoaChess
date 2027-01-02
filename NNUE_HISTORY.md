@@ -37,15 +37,14 @@ dead code on the streaming path (`train_streaming` returns before it is read) an
 copied forward as if it limited anything - every run described here consumed its entire corpus,
 every epoch.
 
-**Open issues found by the audit of 2026-10-04, none acted on yet** (they waited for fqblind, which
-has since finished and shipped in v5.9.26; they belong to the next generation):
+**Open issues found by the audit of 2026-10-04** (they waited for fqblind, which has since finished
+and shipped in v5.9.26; they belong to the next generation):
 
-- *Quantization with factorization.* Quantization-aware training rounds the real and the virtual
+- *Quantization with factorization.* Quantization-aware training rounded the real and the virtual
   (factorized) feature-transformer rows separately, while the exporter folds them and rounds the
-  sum. The exported table differs from what the training saw by 1.67-1.70 cp of eval on average,
-  with 25.6% of its entries one LSB off. `verify_qat.py` only covers `factorized=False`, which is
-  how it went unseen. The fix (fold before fake-quantizing in `model.py`) waits for the running
-  training; a net re-exported with any fix is a new net and needs its own SPRT (0.5-2 Elo expected).
+  sum: 1.67-1.70 cp of eval on average, with 25.6% of the entries one LSB off. **Fixed in v6.7.21**
+  (fold before fake-quantizing, for piece and threat rows; `verify_qat.py` covers both). A net
+  re-exported from a run trained this way is a new net and needs its own SPRT.
 - *Tablebase labels.* `NoaChess.DataGen --tb-path` relabelled the WDL of positions inside the tables
   but its search never probed them in-tree (it only ever filtered the root): the per-engine probe
   limit was never set. Fixed in v5.9.25, with a startup self-check. Every corpus generated with
@@ -56,7 +55,9 @@ has since finished and shipped in v5.9.26; they belong to the next generation):
   decisive tablebase result now scores it in the tablebase band (about 98,700), which the
   `|score| < 20000` row filter drops and the resign adjudication ends on, and a drawn tablebase
   subtree scores 0, which brings the draw adjudication forward. Expect fewer late-endgame rows than
-  in the older corpora.
+  in the older corpora. **Since v6.7.21** a position the tables call won or lost is kept and
+  labelled +-10000 whatever the search scored, and the resign adjudication needs six plies in favour
+  of the same side.
 - *Elite results decided on time* are taken as the game result; the next label-book pass should keep
   those positions with a neutral or omitted result.
 - *WDL-versus-score row filtering* (dropping rows whose result contradicts a large score) has never

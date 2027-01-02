@@ -1,6 +1,21 @@
 # CHANGELOG
 
+## 2027-01-02 (v6.7.21) - fixes from a full code audit; the fixed-depth search is unchanged
+
+**Bug fixes only.** The net (`wide512s1`) is unchanged from v6.7.3 and the CI node count stays at 180064 (classical evaluation, depth 8); 532 tests.
+
+- **Time losses in drawn positions.** The principal variation was read from the transposition table without stopping at repetitions, so a drawn line printed up to 128 moves at every iteration, hundreds of lines in a few milliseconds, and the GUI's handling of them came off the engine's clock. It now stops at the first repetition and at the fifty-move rule.
+- **Tablebase root.** A winning move that returns to a position seen once is no longer ranked as a draw, nor below moves that only win without the fifty-move rule.
+- **UCI.** The built-in network loads at `ucinewgame` or `go` too, not only at `isready`; a rejected `EvalFile` falls back to it and an accepted one enables NNUE unless `UseNNUE false` was sent. `stop` followed at once by `position` no longer loses the `bestmove`. `setoption` for the network, hash, tables or threads is ignored while a search runs (it could crash and send an illegal move). A search that fails answers from an untouched board and, when pondering, only after `stop` or `ponderhit`.
+- **Smaller search fixes.** A forced move passes the previous search's score on to the repetition hint instead of recording 0; at the maximum ply a side in check is not given a static evaluation; with several threads the `info` lines count the nodes and tablebase hits of all of them.
+- **Options.** `PickerCheckBonus` declares 16384, the value the move picker has always used (the change announced in v6.7.13 never reached it). `Tune_TtCutHistMul` is back to 9: nothing reads it, so v6.7.20 played like v6.7.19. New: `NnueLargePages` (off, as v6.7.19 and v6.7.20 played).
+- **Training tools.** The data generator labels both sides of a tablebase win alike and adjudicates a resignation only for the same side; quantization-aware training rounds factorized rows after folding, as the export does.
+
+**Measurement.** Match figures published up to v6.7.20 came from a test harness that could report a gain between identical engines. It has been rebuilt: a new engine process for every game, the same option names on both sides, and a run that fails a validity check counts for nothing. Against v6.7.20 at 10+0.1, one thread, two swapped-order instances pooled: +0.1 +/- 6.4 Elo over 2,505 games (non-regression SPRT [-8, 0] passed, LLR 3.09), no time or engine-fault losses on either side.
+
 ## 2026-12-26 (v6.7.20) - a TT cutoff at a non-PV node earns more history credit (TtCutHistMul 9 -> 12), +16.8 Elo at 10+0.1
+
+**Correction (2027-01-01): this release does not change how the engine plays.** `TtCutHistMul` is read only when `TtCutoffHistory` is on, and that has been off since v6.7.11, so both sides of the match searched the same tree (which is why the CI node count did not move). The +16.8 was noise from the test harness, which at the time could give a decisive result between identical engines. It is not a gain. The text below is the entry as first written.
 
 **A transposition-table cutoff now teaches the history tables harder.** The release is one default; the net (`wide512s1`) is unchanged from v6.7.3. `Tune_TtCutHistMul` moves from 9 to 12 (range 0-32): the history credit a quiet move earns for cutting off at a non-PV node via a TT hit - `(min(depth^2, TtCutHistCap) * TtCutHistMul + 8) / 16` - is scaled up by a third. The option had never been isolated before; it only ever moved inside the joint SPSA rounds that tune every `Tune_*` constant together, where its own contribution was invisible against the rest of the batch. **At 10+0.1, one thread, two swapped-order instances pooled, 1,491 games against the default of 9: +16.8 +/- 8.7 Elo, SPRT [0, 4] H1 at LLR 3.00.** `setoption name Tune_TtCutHistMul value 9` restores the previous weight. The CI node count is unchanged (180064; the classical-evaluator bench's positions and depth do not exercise enough non-PV TT cutoffs for the heavier bonus to reorder moves), 518 tests.
 
@@ -18,11 +33,7 @@
 
 ## 2026-12-23 (v6.7.16) - null move pruning restricted off the principal variation (NmpNonPvOnly on), +5.6 Elo at 10+0.1
 
-## 2026-12-23 (v6.7.16) - null move pruning restricted off the principal variation (NmpNonPvOnly on), +5.6 Elo at 10+0.1
-
 **A null-move cutoff can no longer end a PV node.** The release is one default; the net (`wide512s1`) is unchanged from v6.7.3. `NmpNonPvOnly` is now ON: null move pruning only applies off the principal variation, matching the reference (and every audited engine), which never nulls at a PV node. Before this, a null cutoff could end a PV node on a heuristic and hand the root a fail-high that then needed a re-search. The option was measured twice before at 100,000 fixed nodes - +1.0 over 4,267 games on 2026-09-08 (saving 5.6% of the tree), and flat again at +2.1 +/- 13.3 over 1,190 games on 2026-09-23 after `NmpEvalR` shipped and turned the option into a node cost instead of a saving - but never at the clock until now. **At 10+0.1, one thread, two swapped-order instances pooled, 6,155 games against off: +5.6 +/- 4.3 Elo, SPRT [0, 4] H1 at LLR 3.06.** `setoption name NmpNonPvOnly value false` restores nulling everywhere. The CI node count moves to 174908 (it was 175924; classical evaluation, depth 8), 518 tests.
-
-## 2026-12-22 (v6.7.15) - deeper SEE-based capture pruning scaled by capture history (CaptureSeePruneDeep on), +8.0 Elo at 10+0.1
 
 ## 2026-12-22 (v6.7.15) - deeper SEE-based capture pruning scaled by capture history (CaptureSeePruneDeep on), +8.0 Elo at 10+0.1
 
@@ -31,6 +42,16 @@
 ## 2026-12-22 (v6.7.14) - a fail-low's quiet move earns history for its parent (PriorFailLowBonus on), +11.1 Elo at 10+0.1
 
 **The move that caused a fail low gets credit too.** The release is one default; the net (`wide512s1`) is unchanged from v6.7.3. `PriorFailLowBonus` is now ON: when a node fails low, the quiet move that led to it earns butterfly and continuation history (reference step 20, 'bonus for prior quiet countermove that caused the fail low'); a capturing parent move earns capture history instead. The reference scales the bonus by depth, by the parent's statScore, by the parent's move count and by how far below this node's and the parent's static evals the node landed. A first form (2026-09-08, fixed-node) deposited reference-scale amounts straight into this engine's depth^2 tables and dropped the move-count and parent-eval terms: -22.2 +/- 18.8, H0 over 565 games. A second form (2026-09-22) kept all five reference terms (move count from `_stackMoveCount`), scaled the statScore divisor to 0.28x and re-expressed the amounts as the reference's fail-low to cutoff ratios on this engine's depth^2 currency; that form sat untested at the clock until now. **At 10+0.1, one thread, two swapped-order instances pooled, 2,452 games: +11.1 +/- 6.6 Elo, SPRT [0, 4] H1 at LLR 3.17.** `setoption name PriorFailLowBonus value false` restores the old behaviour. The CI node count moves to 180042 (it was 141841; classical evaluation, depth 8), 518 tests. Also measured in this cycle and not shipped (all stay off): `PruningLadder` -5.4 +/- 6.2 over 2,967 games (H0) and `HistoryPrune` -1.1 +/- 3.9 over 7,641 games (H0). `HistoryBonus`, `DynamicAspiration`, `FailLowCorrection`, `SingularTight`, `QsContCorrection` and `TtRule50Guard` each stopped at 0 games (handshake timeouts under heavy system load from stuck Windows `updater.exe` processes, not an engine problem) and will be retested.
+
+## 2026-12-16 (v6.7.13) - CutNodeLmr and SingularRfp on
+
+**Two search options on by default.** The net (`wide512s1`) is unchanged from v6.7.3. `CutNodeLmr` (the cutNode reduction term of late move reductions) read +3.5 +/- 2.8 Elo over 14,865 games and `SingularRfp` (reverse futility pruning also inside the singular verification search) +5.6 +/- 4.3 over 6,199, each against off at 10+0.1, one thread. `PvQuietPrune` was added and left off: it breaks the tablebase-band tests.
+
+**Correction (2027-01-01): the third change announced for this release never happened.** `PickerCheckBonus` was to go from 16384 to 4096; only the value shown by `uci` changed, the move picker kept 16384 unless the option was sent with `setoption`.
+
+## 2026-12-15 (v6.7.12) - a quiescence fail-high returns a blend toward beta (QsFailHighBlend on)
+
+**The stand-pat and end-of-node fail-high returns of quiescence are pulled toward beta.** The release is one default; the net (`wide512s1`) is unchanged from v6.7.3. Against off at 10+0.1, one thread: +4.3 +/- 3.0 Elo over 13,252 games, SPRT [0, 6] H1. `setoption name QsFailHighBlend value false` restores the old returns.
 
 ## 2026-12-13 (v6.7.11) - a transposition cutoff no longer earns its move a history bonus (TtCutoffHistory off), +4.3 and +15.3 Elo in two runs at 10+0.1
 
@@ -50,13 +71,19 @@
 
 ## 2026-12-06 (v6.7.7) - a failed aspiration window grows by x3.1 (AspGrowth 200), +16.4 Elo at 10+0.1
 
+**Correction: this gain is withdrawn (see v6.7.8).** The constant was passed to the match under its bare name, which the engine ignores, so both sides were the same engine.
+
 **An even wider window after each aspiration miss.** The release is one constant; the net (`wide512s1`) is unchanged from v6.7.3. A failed aspiration window grows by `window * AspGrowth / 64`; v6.7.5 moved the growth from 124 (x1.94) to 160 (x2.5) and the first window (`AspWindow`) is 30 since v6.7.6. With both in place the best growth moved up again: `AspGrowth` 200 (x3.1), so a root that misses its window reaches the right bounds in fewer re-searches. **At 10+0.1, one thread, the same executable with `AspGrowth=200` against the default 160 (on the v6.7.6 tree): 760-622-1,546 over 2,928 games, +16.4 +/- 8.6 Elo, LOS 100.0%, SPRT [0, 4] H1 at LLR 2.96.** `setoption name AspGrowth value 160` restores the old growth. The CI node count moves to 182950 (it was 186664; classical evaluation, depth 8), 518 tests. Also measured in the cycle, not shipped: `AspWindow=40` about equal to the old window 21 (so far below 30), `LmrRootDelta` +1.5 +/- 3.3 over 16,000 games (no verdict). The Mac bot runs v6.7.7 (five threads, Hash 1024).
 
 ## 2026-12-05 (v6.7.6) - the first aspiration window is 30 wide (AspWindow 30), +36.7 Elo at 10+0.1
 
+**Correction: this gain is withdrawn (see v6.7.8).** The constant was passed to the match under its bare name, which the engine ignores, so both sides were the same engine.
+
 **A wider first aspiration window.** The release is one constant; the net (`wide512s1`) is unchanged from v6.7.3. The first aspiration window of every iteration is `AspWindow` wide around the previous score; the value was tuned to 21 (SPSA round 6) while a root fail-low still kept the midpoint of the failed window as its upper edge and a fail-high re-searched at the same depth. With the loop of v6.7.2 and v6.7.4 a miss is cheap to repair and a hit saves a whole re-search, so the best window moved up: `AspWindow` 30. **At 10+0.1, one thread, the same executable with `AspWindow=30` against the default 21 (on the v6.7.5 tree): 242-139-597 over 978 games, +36.7 +/- 13.5 Elo, LOS 100.0%, SPRT [0, 4] H1 at LLR 2.96; on the v6.7.4 tree it gave +37.4 +/- 13.7 over 980 games, so the gain does not depend on the growth change.** `setoption name AspWindow value 21` restores the old window. The CI node count moves to 186664 (it was 135374; classical evaluation, depth 8), 518 tests. Also measured in the cycle, not shipped: `AspWindow=15` -3.3 +/- 5.2 (SPRT H0). The Mac bot runs v6.7.6 (five threads, Hash 1024).
 
 ## 2026-12-05 (v6.7.5) - a failed aspiration window grows by x2.5 (AspGrowth 160), +5.8 Elo at 10+0.1
+
+**Correction: this gain is withdrawn (see v6.7.8).** The constant was passed to the match under its bare name, which the engine ignores, so both sides were the same engine.
 
 **A wider window after each aspiration miss.** The release is one constant; the net (`wide512s1`) is unchanged from v6.7.3. A failed aspiration window grows by `window * AspGrowth / 64`; the value was tuned (124, x1.94) while a fail-low still kept the midpoint of the failed window as its upper edge. With the re-centred fail-low of v6.7.4 the best growth moved up: `AspGrowth` 160 (x2.5) makes the next window open wider after a miss, so a root that keeps failing converges in fewer re-searches. **At 10+0.1, one thread, the same executable with `AspGrowth=160` against the default 124: 1,616-1,474-5,466 over 8,556 games, +5.8 +/- 4.4 Elo, LOS 99.5%, SPRT [0, 4] H1 at LLR 2.96.** `setoption name AspGrowth value 124` restores the old growth. The CI node count moves to 135374 (it was 129267; classical evaluation, depth 8), 518 tests. Also measured in the cycle, not shipped: the reference growth (x1.37, `AspGrowthRef`) -32 Elo, and `AspWindow=15` slightly negative. The Mac bot runs v6.7.5 (five threads, Hash 1024).
 
@@ -4224,7 +4251,7 @@ The search was single-threaded through the entire classical and NNUE campaign. T
 ### Design
 
 - **Shared table, private everything else.** All workers share ONE transposition table (that shared memory is the whole point of Lazy SMP); every other structure - search stack, killer/history/continuation/capture/pawn-correction tables, counter moves, the board, and the evaluator - is per-thread, so the threads never write the same memory except the TT. The main worker (calling thread) owns time management and reports `info`; helper threads run headless until stopped.
-- **Lock-free table by benign races.** The clustered table is read and written without locks. A torn 16-byte entry is caught by the 32-bit key verification and the existing pseudo-legality vetting of TT moves, so a corrupt read is discarded, never trusted or crashed on - the standard Lazy SMP contract. No locking overhead on the hot path.
+- **Lock-free table by benign races.** The clustered table is read and written without locks. (Corrected in v6.7.21: a torn entry is not reliably detected. Only the TT move is checked for legality, so a mixed entry can deliver a wrong score or bound.) No locking overhead on the hot path.
 - **Per-thread cloning.** `Board.Clone()` deep-copies the position (including the undo/repetition history) so make/unmake never races. The NNUE evaluator clone shares the read-only network weights but gets its own accumulator stack; the classical evaluator clone is a fresh instance (its scratch buffers are per-call). The shared table is aged exactly once per search, not once per worker.
 - **Move voting.** After the main worker stops the helpers, the workers vote on the root move (score-weighted, with decisive-score/shortest-mate handling). Depth-limited and analysis searches take the main thread's line directly, as is conventional.
 

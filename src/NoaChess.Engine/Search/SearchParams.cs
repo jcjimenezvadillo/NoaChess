@@ -100,8 +100,8 @@ public static class SearchParams
     // ---- Aspiration window: AspWindow replaces the Default profile's
     // AspirationWindow; a failed window grows to window * AspGrowth / 64
     // (128 = the old doubling).
-    public static int AspWindow = 30;   // was 21   // v6.7.6: +36.7 +/- 13.5 at 10+0.1 over about 1,000 games (SPRT [0, 4] H1); SPSA r6 had narrowed it to 21 under the old window loop
-    public static int AspGrowth = 200;   // was 160   // v6.7.7: +16.4 +/- 8.6 at 10+0.1 over 2,928 games against 160 (SPRT [0, 4] H1); x3.1 growth after a miss
+    public static int AspWindow = 30;   // was 21   // v6.7.6; the gain claimed for it is withdrawn (both sides of that test were the same engine), not measured yet
+    public static int AspGrowth = 200;   // was 160   // v6.7.7; the same: claimed gain withdrawn, not measured yet
 
     // ---- Quiescence: futility base stand-pat + QsFutilityMargin (reference
     // 306 x0.48), captures losing at least QsSeeThreshold skipped (-74 x0.48).
@@ -145,9 +145,9 @@ public static class SearchParams
     public static int StatScoreOffset = 1250;
     // History credit for a TT move that cut off at a non-PV node:
     // (min(depth^2, TtCutHistCap) * TtCutHistMul + 8) / 16.
-    // 12 since v6.7.20: +16.8 +/- 8.7 Elo, LLR +3.00, H1 over 1,491 games at 10+0.1, one
-    // thread, two swapped-order instances pooled (was 9).
-    public static int TtCutHistMul = 12;
+    // Only read with UseTtCutoffHistory, which is off: these two change nothing in
+    // play until the feature is on again, and must not be tuned or tested alone.
+    public static int TtCutHistMul = 9;
     public static int TtCutHistCap = 36;
     // Hindsight depth: a parent reduced by at least HindsightUpRed plies whose
     // eval fell adds a ply; a reduced parent whose eval rose by more than

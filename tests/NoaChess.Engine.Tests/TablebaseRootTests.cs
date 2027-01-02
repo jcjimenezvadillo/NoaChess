@@ -115,6 +115,30 @@ public class TablebaseRootTests
         Assert.Equal(expected, result.BestMove.ToString());
     }
 
+    // The other side of the same rule: when the only winning move returns to a
+    // position seen once, it still wins (the draw needs a third occurrence).
+    // It used to rank level with the drawing moves, and with the in-search
+    // probe off in a decided root the engine could play one of those instead.
+    // Found with an independent prober: one winning move at the root, and it
+    // completes a twofold after the four-ply loop.
+    [SyzygyTheory]
+    [InlineData("8/8/7r/K3k3/6p1/1Q6/8/8 w - - 0 1", "b3e3 e5f6 e3b3 f6e5", "b3e3")]
+    [InlineData("3K4/8/6k1/4Q3/8/4r3/p7/8 w - - 0 1", "e5d6 g6h7 d6e5 h7g6", "e5d6")]
+    // The only win inside the fifty-move clock repeats; the other moves win
+    // only on paper (total 101).
+    [InlineData("7k/8/8/4N1B1/K7/8/8/8 w - - 75 1", "a4b5 h8g8 b5a4 g8h8", "a4b5")]
+    [InlineData("8/8/8/B7/8/8/1k1K4/4N3 w - - 75 1", "d2d3 b2b3 d3d2 b3b2", "d2d3")]
+    public void TheOnlyWinningMove_IsKeptWhenItRepeatsOnce(string fen, string history, string expected)
+    {
+        var board = new Board(fen);
+        foreach (string uci in history.Split(' '))
+            board.MakeMove(MoveGenerator.GenerateLegalMoves(board).First(m => m.ToString() == uci));
+
+        AlphaBetaSearch search = NewSearch();
+        SearchResult result = search.FindBestMove(board, SearchLimits.Depth(6));
+        Assert.Equal(expected, result.BestMove.ToString());
+    }
+
     // The pawnless lost root with nothing to capture keeps its longest-DTZ
     // band (TbResistance's root case), but only when no move can reach the
     // fifty-move draw: with a save available the root is ranked as above and

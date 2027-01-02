@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using NoaChess.Core;
 using NoaChess.Engine;
+using NoaChess.Engine.Evaluation.Nnue;
 using NoaChess.Engine.Profiles;
 using NoaChess.Engine.Search;
 using NoaChess.Engine.TimeManagement;
@@ -119,13 +120,27 @@ public sealed class UciLoop
         _queuedOutput = new QueuedWriter(output, this);
         _output = _queuedOutput;
         TranspositionTable.LargePagesAllowed = _options.LargePages;
+        NnueNetwork.LargePagesAllowed = _options.NnueLargePages;
         _engine = new ChessEngine();
         _engine.Diagnostic += message => _output.WriteLine("info string " + message);
     }
 
+    // Loads the built-in network once, before the first search, unless EvalFile
+    // names another one. "isready" is where a GUI normally gets there;
+    // "ucinewgame" and "go" cover hosts that skip it, which used to play the
+    // whole game with the classical evaluation.
+    private void EnsureEmbeddedNnue()
+    {
+        if (_embeddedNnueChecked)
+            return;
+        _embeddedNnueChecked = true;
+        // Also when EvalFile named a file that was rejected.
+        if (_engine.NnueNetwork is null)
+            TryLoadEmbeddedNnue();
+    }
+
     // Loads the .noannue model compiled into the exe as an embedded resource
-    // (LogicalName "noa-embedded.noannue"). Called on the first "isready" only
-    // when EvalFile has not been set by the GUI. If the resource is absent the
+    // (LogicalName "noa-embedded.noannue"). If the resource is absent the
     // method is a no-op (pre-training builds ship without a model).
     private void TryLoadEmbeddedNnue()
     {
@@ -342,12 +357,7 @@ public sealed class UciLoop
                 case "isready":
                     // Must answer even while a search runs - the GUI uses it
                     // as a heartbeat. The loop thread is free, so just reply.
-                    if (!_embeddedNnueChecked)
-                    {
-                        _embeddedNnueChecked = true;
-                        if (_options.EvalFile.Length == 0)
-                            TryLoadEmbeddedNnue();
-                    }
+                    EnsureEmbeddedNnue();
                     // With no search running, build the helper pool now so
                     // the first "go" does not pay for it (after the net has
                     // loaded, so the helpers clone the right evaluator).
@@ -455,6 +465,7 @@ public sealed class UciLoop
                 case "ucinewgame":
                     WaitForSearchToFinish(suppressBestmove: true);
                     _board = new Board();
+                    EnsureEmbeddedNnue(); // before the helpers clone the evaluator
                     _engine.NewGame(); // Clear TT/heuristics from the previous game.
                     _engine.PrepareSearchThreads(); // fresh helpers, off the clock
                     break;
@@ -466,14 +477,16 @@ public sealed class UciLoop
 
                 case "go":
                     WaitForSearchToFinish();
+                    EnsureEmbeddedNnue();
                     HandleGo(tokens);
                     break;
 
                 case "stop":
-                    // Cancel the running search; its task still prints the
-                    // "bestmove" (the best of the last completed iteration).
+                    // Cancel the running search and wait for it: its task still
+                    // prints the "bestmove". Without the wait, a "position" sent
+                    // right behind "stop" marked that bestmove as stale.
                     _pendingPonderTokens = null;
-                    _searchCts?.Cancel();
+                    WaitForSearchToFinish();
                     break;
 
                 case "ponderhit":
@@ -999,6 +1012,10 @@ public sealed class UciLoop
 
     // "setoption name <name...> value <value...>". The name may contain
     // spaces, so everything between "name" and "value" is the name.
+    private static bool IsIdleOnlyOption(string name) =>
+        name.ToLowerInvariant() is "evalfile" or "usennue" or "nnuelargepages" or "hash" or "largepages"
+            or "threads" or "syzygypath";
+
     private void HandleSetOption(string[] tokens)
     {
         int nameIndex = Array.IndexOf(tokens, "name");
@@ -1010,6 +1027,16 @@ public sealed class UciLoop
         string name = string.Join(' ', tokens[(nameIndex + 1)..nameEnd]);
         string value = valueIndex == -1 ? "" : string.Join(' ', tokens[(valueIndex + 1)..]);
 
+        // These swap the evaluator, the hash, the tables or the helper pool.
+        // UCI allows setoption only while the engine is idle; doing it under a
+        // running search crashed it and could send an illegal bestmove. The
+        // short wait covers a host that answers "bestmove" before the task ends.
+        if (IsIdleOnlyOption(name) && _searchTask is { } running && !running.Wait(100))
+        {
+            _output.WriteLine($"info string option {name} ignored: a search is running");
+            return;
+        }
+
         string? changed = _options.Set(name, value);
 
         // Options that require engine-side action.
@@ -1019,6 +1046,15 @@ public sealed class UciLoop
             _engine.ResizeHash(_options.Hash);
             _output.WriteLine($"info string Hash {_engine.HashSizeMb} MB in " +
                               (_engine.HashInLargePages ? "large pages" : "normal pages"));
+        }
+        if (changed == "NnueLargePages")
+        {
+            NnueNetwork.LargePagesAllowed = _options.NnueLargePages;
+            // The weights are placed when a network is loaded: load again if one already was.
+            if (_options.EvalFile.Length > 0)
+                changed = "EvalFile";
+            else if (_embeddedNnueChecked)
+                TryLoadEmbeddedNnue();
         }
         if (changed == "Threads")
             _engine.Threads = _options.Threads;
@@ -1220,7 +1256,8 @@ public sealed class UciLoop
             if (_engine.TryLoadNnueModel(_options.EvalFile, out string loadError))
             {
                 _output.WriteLine($"info string NNUE model loaded ({_engine.NnueModelSha256})");
-                if (_options.UseNnue)
+                // Same rule as the built-in network: on unless UseNNUE false was sent.
+                if (!_options.UseNnueExplicitlySet || _options.UseNnue)
                     _engine.SetUseNnue(true);
             }
             else
@@ -1232,8 +1269,8 @@ public sealed class UciLoop
         {
             if (!_engine.SetUseNnue(_options.UseNnue) && _options.UseNnue)
             {
-                // Suppress the error when isready hasn't arrived yet: the embedded model
-                // loads on the first isready and will pick up _options.UseNnue automatically.
+                // Suppress the error before the built-in network is loaded (isready,
+                // ucinewgame or go): it picks up _options.UseNnue by itself.
                 if (_embeddedNnueChecked)
                     _output.WriteLine("info string UseNNUE ignored: no valid model loaded (set EvalFile first)");
             }
@@ -1463,6 +1500,22 @@ public sealed class UciLoop
         catch (Exception ex)
         {
             _output.WriteLine($"info string search error: {ex.GetType().Name}: {ex.Message}");
+
+            // A ponder or infinite search still owes the GUI silence until it
+            // is stopped, and a ponderhit must see it as finished.
+            bool park = waitForStop && !token.IsCancellationRequested;
+            if (isPonder)
+            {
+                lock (_ponderGate)
+                {
+                    _ponderSearchDone = true;
+                    if (_ponderConverted)
+                        park = false;
+                }
+            }
+            if (park)
+                token.WaitHandle.WaitOne();
+
             if (_suppressBestmove)
                 return;
             // Answer with the best move the search actually found, not with
@@ -1517,7 +1570,10 @@ public sealed class UciLoop
                 $"info depth {p.Depth} score {score} nodes {p.NodesSearched} time {ms} nps {nps} tbhits {_engine.TbHits} pv {string.Join(' ', p.Pv)}");
         });
 
-        var result = _engine.FindBestMove(_board, limits, token, progress);
+        // The search gets its own copy: an exception in the middle of the tree
+        // leaves that copy half-made, and _board stays at the root for the
+        // fallback move in RunSearch.
+        var result = _engine.FindBestMove(_board.Clone(), limits, token, progress);
 
         // The relaunch searched the position the ponder had already settled. If
         // it came back far shallower AND disagrees, it is answering from a
@@ -1709,11 +1765,11 @@ public sealed class UciLoop
             int gamePly = 2 * (fullmove - 1) + (side == Color.Black ? 1 : 0);
             // ClockLead (2026-09-07, from a user observation): when this side
             // holds more clock than the opponent, the optimum grows by the
-            // ratio of the two clocks. The hard maximum and the sustainability
-            // rails are untouched (both are functions of OUR OWN clock, never
-            // the opponent's), so the extra spend can only come out of a lead
-            // we demonstrably have; with equal clocks the budget is exactly
-            // what it was.
+            // ratio of the two clocks. A scale above 100 also widens the two
+            // sustainability rails of TimeManager by the same ratio; the hard
+            // maximum itself is not scaled, so the budget stays bounded by our
+            // own clock and the extra spend comes out of a lead we have. With
+            // equal clocks the budget is exactly what it was.
             //
             // REVISED 2026-09-17: the cap was 2.0, sized from bullet/blitz bot
             // games where the median lead was 1.5x-2x. A real classical game
