@@ -1,5 +1,7 @@
 using NoaChess.Core;
+using System.Buffers.Binary;
 using System.IO.MemoryMappedFiles;
+using System.Runtime.CompilerServices;
 
 namespace NoaChess.Engine.Tablebases;
 
@@ -136,17 +138,34 @@ internal sealed class SyzygyTable : IDisposable
             throw new ArgumentOutOfRangeException(nameof(o));
         return _base[o];
     }
-    private ushort U16LE(long o) => (ushort)(U8(o) | (U8(o + 1) << 8));
-    private uint U32LE(long o) => (uint)(U8(o) | (U8(o + 1) << 8)
-                                      | (U8(o + 2) << 16) | (U8(o + 3) << 24));
-    private ulong U64BE(long o)
+    // Multi-byte reads check the whole range once and load unaligned, swapping
+    // bytes when the host order differs from the requested one.
+    private unsafe byte* At(long o, int size)
     {
-        ulong v = 0;
-        for (int i = 0; i < 8; i++) v = (v << 8) | U8(o + i);
-        return v;
+        if (o < 0 || o > _length - size)
+            throw new ArgumentOutOfRangeException(nameof(o));
+        return _base + o;
     }
-    private uint U32BE(long o) => ((uint)U8(o) << 24) | ((uint)U8(o + 1) << 16)
-                                | ((uint)U8(o + 2) << 8) | U8(o + 3);
+    private unsafe ushort U16LE(long o)
+    {
+        ushort v = Unsafe.ReadUnaligned<ushort>(At(o, 2));
+        return BitConverter.IsLittleEndian ? v : BinaryPrimitives.ReverseEndianness(v);
+    }
+    private unsafe uint U32LE(long o)
+    {
+        uint v = Unsafe.ReadUnaligned<uint>(At(o, 4));
+        return BitConverter.IsLittleEndian ? v : BinaryPrimitives.ReverseEndianness(v);
+    }
+    private unsafe ulong U64BE(long o)
+    {
+        ulong v = Unsafe.ReadUnaligned<ulong>(At(o, 8));
+        return BitConverter.IsLittleEndian ? BinaryPrimitives.ReverseEndianness(v) : v;
+    }
+    private unsafe uint U32BE(long o)
+    {
+        uint v = Unsafe.ReadUnaligned<uint>(At(o, 4));
+        return BitConverter.IsLittleEndian ? BinaryPrimitives.ReverseEndianness(v) : v;
+    }
 
     // The symbol tree is stored as 3-byte records: 12 bits for the left child,
     // 12 for the right. The base offset is PER PairsData - a pawn table holds

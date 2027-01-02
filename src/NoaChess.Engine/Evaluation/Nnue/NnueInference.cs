@@ -453,6 +453,10 @@ public static class NnueInference
                 output += net.OutWeights[headOffset + o] * (long)a2;
             }
         }
+        // The shipping grid (QA 255, QB 64) as a literal divisor, which the
+        // JIT turns into a multiply and a shift instead of a 64-bit divide.
+        if (qa == 255 && net.QB == 64)
+            return (int)(output * net.OutputScale / (255L * 64));
         return (int)(output * net.OutputScale / ((long)qa * net.QB));
     }
 
@@ -823,28 +827,36 @@ public static class NnueInference
         }
         Span<short> act = actRaw.Slice(actSkip, inputs);
         Span<ulong> masks = stackalloc ulong[(pairs + 63) / 64];
-        masks.Clear();
         ref short sRef = ref MemoryMarshal.GetArrayDataReference(stmAccumulator);
         ref short oRef = ref MemoryMarshal.GetArrayDataReference(oppAccumulator);
         ref short aRef = ref MemoryMarshal.GetReference(act);
         var zero = Vector256<short>.Zero;
         var qaVec = Vector256.Create((short)net.QA);
-        for (int i = 0; i < ftOut; i += Vector256<short>.Count)
+        // Eight pair bits per vector, gathered in a local and stored once per
+        // full word.
+        ulong word = 0;
+        int bit = 0;
+        for (int side = 0; side < 2; side++)
         {
-            var a = Vector256.Min(Vector256.Max(Vector256.LoadUnsafe(ref sRef, (nuint)i), zero), qaVec);
-            a.StoreUnsafe(ref aRef, (nuint)i);
-            ulong nz = ~Vector256.ExtractMostSignificantBits(
-                Vector256.Equals(a.AsInt32(), Vector256<int>.Zero)) & 0xFFUL;
-            int bit = i / 2;
-            masks[bit >> 6] |= nz << (bit & 63);
-
-            var b = Vector256.Min(Vector256.Max(Vector256.LoadUnsafe(ref oRef, (nuint)i), zero), qaVec);
-            b.StoreUnsafe(ref aRef, (nuint)(ftOut + i));
-            ulong nz2 = ~Vector256.ExtractMostSignificantBits(
-                Vector256.Equals(b.AsInt32(), Vector256<int>.Zero)) & 0xFFUL;
-            int bit2 = (ftOut + i) / 2;
-            masks[bit2 >> 6] |= nz2 << (bit2 & 63);
+            ref short src = ref side == 0 ? ref sRef : ref oRef;
+            nuint dst = (nuint)(side * ftOut);
+            for (int i = 0; i < ftOut; i += Vector256<short>.Count)
+            {
+                var a = Vector256.Min(Vector256.Max(Vector256.LoadUnsafe(ref src, (nuint)i), zero), qaVec);
+                a.StoreUnsafe(ref aRef, dst + (nuint)i);
+                ulong nz = ~Vector256.ExtractMostSignificantBits(
+                    Vector256.Equals(a.AsInt32(), Vector256<int>.Zero)) & 0xFFUL;
+                word |= nz << (bit & 63);
+                bit += 8;
+                if ((bit & 63) == 0)
+                {
+                    masks[(bit >> 6) - 1] = word;
+                    word = 0;
+                }
+            }
         }
+        if ((bit & 63) != 0)
+            masks[bit >> 6] = word;
 
         if (NnueProfiling.Enabled)
         {

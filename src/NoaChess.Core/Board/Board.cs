@@ -63,6 +63,12 @@ public sealed class Board
 
     private const int MaxNestedNullMoves = 64;
 
+    // Cached answer of IsInCheck; every position change resets it.
+    private const byte CheckUnknown = 0;
+    private const byte InCheckNo = 1;
+    private const byte InCheckYes = 2;
+    private byte _checkState;
+
     public Color SideToMove { get; private set; }
     public CastlingRights CastlingRights { get; private set; }
 
@@ -279,9 +285,53 @@ public sealed class Board
     // Square where the king of the given color is.
     public int KingSquare(Color color) => Bitboard.Lsb(_pieces[PieceIndex(color, PieceType.King)]);
 
-    // True if the side to move is in check.
-    public bool IsInCheck() =>
-        IsSquareAttacked(KingSquare(SideToMove), OppositeColor(SideToMove));
+    // True if the side to move is in check. The answer is remembered until the
+    // position changes: a parent that asks whether its move gives check and the
+    // child that asks whether it is in check share one attack test.
+    public bool IsInCheck()
+    {
+        byte state = _checkState;
+        if (state == CheckUnknown)
+            _checkState = state = IsSquareAttacked(KingSquare(SideToMove), OppositeColor(SideToMove))
+                ? InCheckYes : InCheckNo;
+        return state == InCheckYes;
+    }
+
+    // Pieces of the side to move that stand alone between their own king and an
+    // enemy slider on its line.
+    public ulong PinnedPieces()
+    {
+        Color us = SideToMove;
+        int king = KingSquare(us);
+        ulong ours = _occupancy[(int)us];
+        ulong occupied = AllOccupancy;
+        int side = (int)OppositeColor(us) * PieceTypeCount;
+        ulong queens = _pieces[side + (int)PieceType.Queen];
+        ulong snipers = (Attacks.Rook(king, 0) & (_pieces[side + (int)PieceType.Rook] | queens))
+                      | (Attacks.Bishop(king, 0) & (_pieces[side + (int)PieceType.Bishop] | queens));
+
+        ulong pinned = 0;
+        while (snipers != 0)
+        {
+            ulong blockers = Attacks.Between(king, Bitboard.PopLsb(ref snipers)) & occupied;
+            if (blockers != 0 && (blockers & (blockers - 1)) == 0)
+                pinned |= blockers & ours;
+        }
+        return pinned;
+    }
+
+    // Origin squares whose pseudo-legal moves can leave the own king attacked:
+    // every square when in check, otherwise the king and the pinned pieces.
+    // Never zero, so a caller can use zero for "not computed yet". 'inCheck'
+    // must be IsInCheck() for this position.
+    public ulong LegalityTestMask(bool inCheck)
+        => inCheck ? ulong.MaxValue : PinnedPieces() | _pieces[PieceIndex(SideToMove, PieceType.King)];
+
+    // False means the pseudo-legal 'move' is certainly legal: make it without
+    // testing the king. 'testMask' is LegalityTestMask of the position BEFORE
+    // the move. En passant removes a second piece, so it is always tested.
+    public static bool NeedsLegalityTest(Move move, ulong testMask)
+        => Bitboard.IsSet(testMask, move.From) || move.Flag == MoveFlag.EnPassant;
 
     public static Color OppositeColor(Color c) => c == Color.White ? Color.Black : Color.White;
 
@@ -327,24 +377,43 @@ public sealed class Board
     // ---------- Low-level internal mutators ----------
     // They keep bitboards, mailbox and Zobrist hash in sync.
 
-    private void AddPiece(Color color, PieceType type, int square)
+    // The three mutators update the boards and the partial keys and RETURN the
+    // change of the full key: MakeMove applies it, UnmakeMove ignores it because
+    // it restores the full key from the undo record.
+    private ulong PutPiece(Color color, PieceType type, int square)
     {
         ulong bb = Bitboard.SquareBB(square);
         _pieces[PieceIndex(color, type)] |= bb;
         _occupancy[(int)color] |= bb;
         _mailbox[square] = type;
-        ZobristKey ^= Zobrist.PieceKeys[Zobrist.PieceKey((int)color, (int)type, square)];
-        TogglePartialKeys(color, type, square);
+        ulong key = Zobrist.PieceKeys[Zobrist.PieceKey((int)color, (int)type, square)];
+        TogglePartialKeys(color, type, key);
+        return key;
     }
 
-    private void RemovePiece(Color color, PieceType type, int square)
+    private ulong TakePiece(Color color, PieceType type, int square)
     {
         ulong bb = Bitboard.SquareBB(square);
         _pieces[PieceIndex(color, type)] &= ~bb;
         _occupancy[(int)color] &= ~bb;
         _mailbox[square] = PieceType.None;
-        ZobristKey ^= Zobrist.PieceKeys[Zobrist.PieceKey((int)color, (int)type, square)];
-        TogglePartialKeys(color, type, square);
+        ulong key = Zobrist.PieceKeys[Zobrist.PieceKey((int)color, (int)type, square)];
+        TogglePartialKeys(color, type, key);
+        return key;
+    }
+
+    // Take plus put of the same piece in one update; 'to' must be empty.
+    private ulong ShiftPiece(Color color, PieceType type, int from, int to)
+    {
+        ulong fromTo = Bitboard.SquareBB(from) | Bitboard.SquareBB(to);
+        _pieces[PieceIndex(color, type)] ^= fromTo;
+        _occupancy[(int)color] ^= fromTo;
+        _mailbox[from] = PieceType.None;
+        _mailbox[to] = type;
+        ulong key = Zobrist.PieceKeys[Zobrist.PieceKey((int)color, (int)type, from)]
+                  ^ Zobrist.PieceKeys[Zobrist.PieceKey((int)color, (int)type, to)];
+        TogglePartialKeys(color, type, key);
+        return key;
     }
 
     // XOR is its own inverse, so add and remove share one path: toggling a
@@ -352,9 +421,8 @@ public sealed class Board
     // single method is what stops the two sides from drifting apart, which for
     // an incrementally maintained hash is a bug that only shows up as
     // occasional wrong answers much later.
-    private void TogglePartialKeys(Color color, PieceType type, int square)
+    private void TogglePartialKeys(Color color, PieceType type, ulong key)
     {
-        ulong key = Zobrist.PieceKeys[Zobrist.PieceKey((int)color, (int)type, square)];
         if (type == PieceType.Pawn)
         {
             PawnZobristKey ^= key;
@@ -428,14 +496,15 @@ public sealed class Board
         // passant capture the captured pawn is elsewhere and is handled below.
         PieceType captured = move.Flag == MoveFlag.EnPassant ? PieceType.Pawn : _mailbox[to];
 
+        _checkState = CheckUnknown;
+
         // Store everything needed to undo BEFORE touching anything.
         PushHistory(move, captured, CastlingRights, EnPassantSquare, HalfmoveClock, ZobristKey);
 
-        // Remove the current "variable" state (en passant and castling) from
-        // the hash; it will be re-added with its new values at the end.
+        // Remove the current en passant state from the hash; it will be re-added
+        // with its new value at the end.
         if (HasEnPassantCapturer(us, EnPassantSquare))
             ZobristKey ^= Zobrist.EnPassantFileKeys[Squares.FileOf(EnPassantSquare)];
-        ZobristKey ^= Zobrist.CastlingKeys[(int)CastlingRights];
 
         // Fifty-move clock: it resets with captures and pawn moves.
         HalfmoveClock = (movingPiece == PieceType.Pawn || move.IsCapture) ? 0 : HalfmoveClock + 1;
@@ -446,60 +515,59 @@ public sealed class Board
         switch (move.Flag)
         {
             case MoveFlag.Quiet:
-                RemovePiece(us, movingPiece, from);
-                AddPiece(us, movingPiece, to);
+                ZobristKey ^= ShiftPiece(us, movingPiece, from, to);
                 break;
 
             case MoveFlag.DoublePawnPush:
-                RemovePiece(us, PieceType.Pawn, from);
-                AddPiece(us, PieceType.Pawn, to);
+                ZobristKey ^= ShiftPiece(us, PieceType.Pawn, from, to);
                 // The en passant square is the one between origin and destination.
                 EnPassantSquare = (from + to) / 2;
                 break;
 
             case MoveFlag.Capture:
-                RemovePiece(them, captured, to);
-                RemovePiece(us, movingPiece, from);
-                AddPiece(us, movingPiece, to);
+                ZobristKey ^= TakePiece(them, captured, to)
+                            ^ ShiftPiece(us, movingPiece, from, to);
                 break;
 
             case MoveFlag.EnPassant:
                 // The captured pawn is on the same file as 'to' but on the rank
                 // of the capturing pawn (right "behind" the destination square).
                 int capturedPawnSq = us == Color.White ? to - 8 : to + 8;
-                RemovePiece(them, PieceType.Pawn, capturedPawnSq);
-                RemovePiece(us, PieceType.Pawn, from);
-                AddPiece(us, PieceType.Pawn, to);
+                ZobristKey ^= TakePiece(them, PieceType.Pawn, capturedPawnSq)
+                            ^ ShiftPiece(us, PieceType.Pawn, from, to);
                 break;
 
             case MoveFlag.KingCastle:
             case MoveFlag.QueenCastle:
                 // The move encodes the KING's displacement (e1->g1 or e1->c1);
                 // the rook is moved here as a side effect.
-                RemovePiece(us, PieceType.King, from);
-                AddPiece(us, PieceType.King, to);
                 (int rookFrom, int rookTo) = move.Flag == MoveFlag.KingCastle
                     ? (to + 1, to - 1)   // Rook from h1/h8 to f1/f8
                     : (to - 2, to + 1);  // Rook from a1/a8 to d1/d8
-                RemovePiece(us, PieceType.Rook, rookFrom);
-                AddPiece(us, PieceType.Rook, rookTo);
+                ZobristKey ^= ShiftPiece(us, PieceType.King, from, to)
+                            ^ ShiftPiece(us, PieceType.Rook, rookFrom, rookTo);
                 break;
 
             default:
                 // Promotions (with or without capture): the pawn disappears and
                 // the promoted piece shows up on the destination square.
                 if (move.IsCapture)
-                    RemovePiece(them, captured, to);
-                RemovePiece(us, PieceType.Pawn, from);
-                AddPiece(us, move.PromotionPiece, to);
+                    ZobristKey ^= TakePiece(them, captured, to);
+                ZobristKey ^= TakePiece(us, PieceType.Pawn, from)
+                            ^ PutPiece(us, move.PromotionPiece, to);
                 break;
         }
 
         // Update the castling rights according to the touched squares.
-        CastlingRights &= CastlingMask[from] & CastlingMask[to];
+        CastlingRights oldRights = CastlingRights;
+        CastlingRights newRights = oldRights & CastlingMask[from] & CastlingMask[to];
+        if (newRights != oldRights)
+        {
+            CastlingRights = newRights;
+            ZobristKey ^= Zobrist.CastlingKeys[(int)oldRights] ^ Zobrist.CastlingKeys[(int)newRights];
+        }
 
-        // Re-insert the new variable state into the hash.
-        ZobristKey ^= Zobrist.CastlingKeys[(int)CastlingRights];
+        // Re-insert the new en passant state into the hash.
         if (HasEnPassantCapturer(them, EnPassantSquare))
             ZobristKey ^= Zobrist.EnPassantFileKeys[Squares.FileOf(EnPassantSquare)];
 
@@ -507,6 +575,26 @@ public sealed class Board
             FullmoveNumber++;
         SideToMove = them;
         ZobristKey ^= Zobrist.SideToMoveKey;
+    }
+
+    // The key the position will most likely have after 'move', for prefetching
+    // only: castling rights, a newly created en passant square, the castling
+    // rook and the promoted piece are left out. A miss wastes one prefetch.
+    public ulong PredictKey(Move move)
+    {
+        Color us = SideToMove;
+        int from = move.From;
+        int to = move.To;
+        PieceType mover = _mailbox[from];
+        ulong key = ZobristKey ^ Zobrist.SideToMoveKey
+                  ^ Zobrist.PieceKeys[Zobrist.PieceKey((int)us, (int)mover, from)]
+                  ^ Zobrist.PieceKeys[Zobrist.PieceKey((int)us, (int)mover, to)];
+        PieceType captured = _mailbox[to];
+        if (captured != PieceType.None)
+            key ^= Zobrist.PieceKeys[Zobrist.PieceKey((int)OppositeColor(us), (int)captured, to)];
+        if (HasEnPassantCapturer(us, EnPassantSquare))
+            key ^= Zobrist.EnPassantFileKeys[Squares.FileOf(EnPassantSquare)];
+        return key;
     }
 
     // Undoes the last move, restoring exactly the previous state.
@@ -525,41 +613,34 @@ public sealed class Board
         {
             case MoveFlag.Quiet:
             case MoveFlag.DoublePawnPush:
-                PieceType moved = _mailbox[to];
-                RemovePiece(us, moved, to);
-                AddPiece(us, moved, from);
+                ShiftPiece(us, _mailbox[to], to, from);
                 break;
 
             case MoveFlag.Capture:
-                PieceType movedCapture = _mailbox[to];
-                RemovePiece(us, movedCapture, to);
-                AddPiece(us, movedCapture, from);
-                AddPiece(them, undo.CapturedPiece, to);
+                ShiftPiece(us, _mailbox[to], to, from);
+                PutPiece(them, undo.CapturedPiece, to);
                 break;
 
             case MoveFlag.EnPassant:
-                RemovePiece(us, PieceType.Pawn, to);
-                AddPiece(us, PieceType.Pawn, from);
+                ShiftPiece(us, PieceType.Pawn, to, from);
                 int capturedPawnSq = us == Color.White ? to - 8 : to + 8;
-                AddPiece(them, PieceType.Pawn, capturedPawnSq);
+                PutPiece(them, PieceType.Pawn, capturedPawnSq);
                 break;
 
             case MoveFlag.KingCastle:
             case MoveFlag.QueenCastle:
-                RemovePiece(us, PieceType.King, to);
-                AddPiece(us, PieceType.King, from);
+                ShiftPiece(us, PieceType.King, to, from);
                 (int rookFrom, int rookTo) = move.Flag == MoveFlag.KingCastle
                     ? (to + 1, to - 1)
                     : (to - 2, to + 1);
-                RemovePiece(us, PieceType.Rook, rookTo);
-                AddPiece(us, PieceType.Rook, rookFrom);
+                ShiftPiece(us, PieceType.Rook, rookTo, rookFrom);
                 break;
 
             default: // Promotions
-                RemovePiece(us, move.PromotionPiece, to);
-                AddPiece(us, PieceType.Pawn, from);
+                TakePiece(us, move.PromotionPiece, to);
+                PutPiece(us, PieceType.Pawn, from);
                 if (move.IsCapture)
-                    AddPiece(them, undo.CapturedPiece, to);
+                    PutPiece(them, undo.CapturedPiece, to);
                 break;
         }
 
@@ -570,6 +651,7 @@ public sealed class Board
         EnPassantSquare = undo.EnPassantSquare;
         HalfmoveClock = undo.HalfmoveClock;
         ZobristKey = undo.ZobristKey;
+        _checkState = CheckUnknown;
         if (us == Color.Black)
             FullmoveNumber--;
     }
@@ -592,6 +674,8 @@ public sealed class Board
             EnPassantSquare = Squares.None;
         }
 
+        _checkState = CheckUnknown;
+
         // A null move is not a played half-move: the fifty-move clock stays
         // unchanged. It still forms a hard boundary for repetition scans.
         SideToMove = OppositeColor(SideToMove);
@@ -606,6 +690,7 @@ public sealed class Board
         EnPassantSquare = undo.EnPassantSquare;
         HalfmoveClock = undo.HalfmoveClock;
         ZobristKey = undo.ZobristKey;
+        _checkState = CheckUnknown;
     }
 
     // ---------- Repetition detection ----------
@@ -630,6 +715,23 @@ public sealed class Board
             if (keys[i] == key)
                 count++;
         return count;
+    }
+
+    // Same answer as CountRepetitions() >= 1, stopping at the first hit. Equal
+    // positions are an even number of plies apart, and at least four.
+    public bool IsRepeatedPosition()
+    {
+        if (HalfmoveClock < 4 || _historyCount < 4)
+            return false;
+
+        int oldest = OldestRepetitionFrame();
+        ulong key = ZobristKey;
+        ulong[] keys = _historyKeys;
+
+        for (int i = _historyCount - 4; i >= oldest; i -= 2)
+            if (keys[i] == key)
+                return true;
+        return false;
     }
 
     // The reference's repetition rule, distinguished from CountRepetitions by
@@ -831,9 +933,14 @@ public sealed class Board
         MajorZobristKey = 0;
         _nonPawnZobristKeys[0] = 0;
         _nonPawnZobristKeys[1] = 0;
+        _checkState = CheckUnknown;
     }
 
-    internal void PlacePiece(Color color, PieceType type, int square) => AddPiece(color, type, square);
+    internal void PlacePiece(Color color, PieceType type, int square)
+    {
+        ZobristKey ^= PutPiece(color, type, square);
+        _checkState = CheckUnknown;
+    }
 
     internal void SetState(Color sideToMove, CastlingRights castling, int enPassant,
                            int halfmove, int fullmove)
@@ -843,6 +950,7 @@ public sealed class Board
         EnPassantSquare = enPassant;
         HalfmoveClock = halfmove;
         FullmoveNumber = fullmove;
+        _checkState = CheckUnknown;
 
         // Hash components that do not depend on the pieces.
         if (sideToMove == Color.Black)

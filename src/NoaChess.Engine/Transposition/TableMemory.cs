@@ -16,6 +16,8 @@ namespace NoaChess.Engine.Transposition;
 internal sealed unsafe class TableMemory : IDisposable
 {
     private const int LineBytes = 64;
+    // From this size on, clearing is split across the processors.
+    private const long ParallelClearBytes = 64L << 20;
 
     private ulong[]? _array;
     private void* _largeBlock;
@@ -43,7 +45,25 @@ internal sealed unsafe class TableMemory : IDisposable
         Base = start + (-(nint)start & (LineBytes - 1));
     }
 
-    public void Clear(long bytes) => NativeMemory.Clear(Base, (nuint)bytes);
+    // Also the first touch of a fresh block: its pages are faulted in here
+    // rather than one by one during the first search.
+    public void Clear(long bytes)
+    {
+        int stripes = Environment.ProcessorCount;
+        if (bytes < ParallelClearBytes || stripes == 1)
+        {
+            NativeMemory.Clear(Base, (nuint)bytes);
+            return;
+        }
+
+        long stripe = bytes / stripes;
+        Parallel.For(0, stripes, i =>
+        {
+            long start = i * stripe;
+            long length = i == stripes - 1 ? bytes - start : stripe;
+            NativeMemory.Clear(Base + start, (nuint)length);
+        });
+    }
 
     public void Dispose()
     {

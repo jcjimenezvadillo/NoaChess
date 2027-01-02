@@ -19,6 +19,10 @@ namespace NoaChess.Core;
 // are quiescence nodes).
 public static class MoveGenerator
 {
+    // Ranks a pawn promotes from.
+    private const ulong PromotionFromWhite = 0x00FF_0000_0000_0000UL;
+    private const ulong PromotionFromBlack = 0x0000_0000_0000_FF00UL;
+
     // ---------- Cold-path conveniences ----------
 
     public static List<Move> GenerateLegalMoves(Board board)
@@ -53,12 +57,22 @@ public static class MoveGenerator
     {
         GeneratePseudoLegalMoves(board, list);
 
+        if (list.Count == 0)
+            return;
+
         // In-place legality filter: legal moves are compacted to the front.
+        // Only the moves that can expose the king are made and tested.
         Color us = board.SideToMove;
+        ulong testMask = board.LegalityTestMask(board.IsInCheck());
         int legalCount = 0;
         for (int i = 0; i < list.Count; i++)
         {
             Move move = list[i];
+            if (!Board.NeedsLegalityTest(move, testMask))
+            {
+                list[legalCount++] = move;
+                continue;
+            }
             board.MakeMove(move);
             // After MakeMove it is the opponent's turn; check whether OUR king was left attacked.
             if (!board.IsSquareAttacked(board.KingSquare(us), board.SideToMove))
@@ -127,19 +141,7 @@ public static class MoveGenerator
         ulong free = ~ours;
         int king = board.KingSquare(us);
 
-        // Our pieces standing alone between our king and an enemy slider.
-        ulong pinned = 0;
-        ulong queens = board.Pieces(them, PieceType.Queen);
-        ulong snipers = (Attacks.Rook(king, 0) & (board.Pieces(them, PieceType.Rook) | queens))
-                      | (Attacks.Bishop(king, 0) & (board.Pieces(them, PieceType.Bishop) | queens));
-        while (snipers != 0)
-        {
-            int sniper = Bitboard.PopLsb(ref snipers);
-            ulong blockers = Attacks.Between(king, sniper) & occupied;
-            if (blockers != 0 && (blockers & (blockers - 1)) == 0 && (blockers & ours) != 0)
-                pinned |= blockers;
-        }
-        ulong movable = ours & ~pinned;
+        ulong movable = ours & ~board.PinnedPieces();
 
         // An unpinned knight or slider with any square that is not ours.
         ulong pieces = board.Pieces(us, PieceType.Knight) & movable;
@@ -243,25 +245,28 @@ public static class MoveGenerator
         ulong occupied = board.AllOccupancy;
         ulong empty = ~occupied;
 
-        // Pawn pushes, skipping promotion pushes (already generated).
-        int pushDir = us == Color.White ? 8 : -8;
-        int startRank = us == Color.White ? 1 : 6;
-        int promoRank = us == Color.White ? 7 : 0;
-        ulong pawns = board.Pieces(us, PieceType.Pawn);
+        // Pawn pushes, skipping promotion pushes (already generated). Only the
+        // pawns with an empty square ahead are visited.
+        bool white = us == Color.White;
+        int pushDir = white ? 8 : -8;
+        int startRank = white ? 1 : 6;
+        ulong pawns = board.Pieces(us, PieceType.Pawn)
+                    & (white ? ~(occupied >> 8) & ~PromotionFromWhite
+                             : ~(occupied << 8) & ~PromotionFromBlack);
+        Move[] moves = list.Moves;
+        int count = list.Count;
         while (pawns != 0)
         {
             int from = Bitboard.PopLsb(ref pawns);
-            int oneUp = from + pushDir;
-            if (Bitboard.IsSet(occupied, oneUp) || Squares.RankOf(oneUp) == promoRank)
-                continue;
-            list.Add(new Move(from, oneUp, MoveFlag.Quiet));
+            moves[count++] = new Move(from, from + pushDir, MoveFlag.Quiet);
             if (Squares.RankOf(from) == startRank)
             {
                 int twoUp = from + 2 * pushDir;
                 if (!Bitboard.IsSet(occupied, twoUp))
-                    list.Add(new Move(from, twoUp, MoveFlag.DoublePawnPush));
+                    moves[count++] = new Move(from, twoUp, MoveFlag.DoublePawnPush);
             }
         }
+        list.Truncate(count);
 
         AddJumperMoves(list, board.Pieces(us, PieceType.Knight), Attacks.KnightTable, empty, 0);
         AddSliderMoves(list, board.Pieces(us, PieceType.Bishop), occupied, bishopLike: true, rookLike: false, empty, 0);
@@ -411,6 +416,8 @@ public static class MoveGenerator
     private static void AddJumperMoves(MoveList list, ulong pieces, ulong[] attackTable,
                                        ulong targetMask, ulong theirPieces)
     {
+        Move[] moves = list.Moves;
+        int count = list.Count;
         while (pieces != 0)
         {
             int from = Bitboard.PopLsb(ref pieces);
@@ -419,9 +426,10 @@ public static class MoveGenerator
             {
                 int to = Bitboard.PopLsb(ref targets);
                 bool isCapture = Bitboard.IsSet(theirPieces, to);
-                list.Add(new Move(from, to, isCapture ? MoveFlag.Capture : MoveFlag.Quiet));
+                moves[count++] = new Move(from, to, isCapture ? MoveFlag.Capture : MoveFlag.Quiet);
             }
         }
+        list.Truncate(count);
     }
 
     // Sliders take the occupancy, so they get their own helper (avoiding a
@@ -430,6 +438,8 @@ public static class MoveGenerator
                                        bool bishopLike, bool rookLike,
                                        ulong targetMask, ulong theirPieces)
     {
+        Move[] moves = list.Moves;
+        int count = list.Count;
         while (pieces != 0)
         {
             int from = Bitboard.PopLsb(ref pieces);
@@ -442,9 +452,10 @@ public static class MoveGenerator
             {
                 int to = Bitboard.PopLsb(ref targets);
                 bool isCapture = Bitboard.IsSet(theirPieces, to);
-                list.Add(new Move(from, to, isCapture ? MoveFlag.Capture : MoveFlag.Quiet));
+                moves[count++] = new Move(from, to, isCapture ? MoveFlag.Capture : MoveFlag.Quiet);
             }
         }
+        list.Truncate(count);
     }
 
     private static void GeneratePawnMoves(Board board, MoveList list, Color us,
@@ -480,6 +491,15 @@ public static class MoveGenerator
         }
 
         ulong pawns = board.Pieces(us, PieceType.Pawn);
+        if (capturesOnly)
+        {
+            // Only the pawns that can capture, take en passant or promote.
+            ulong targets = theirPieces | (epAvailable ? Bitboard.SquareBB(epSquare) : 0UL);
+            pawns &= white
+                ? ((targets & ~Bitboard.FileH) >> 7) | ((targets & ~Bitboard.FileA) >> 9) | PromotionFromWhite
+                : ((targets & ~Bitboard.FileA) << 7) | ((targets & ~Bitboard.FileH) << 9) | PromotionFromBlack;
+        }
+
         while (pawns != 0)
         {
             int from = Bitboard.PopLsb(ref pawns);
@@ -546,17 +566,18 @@ public static class MoveGenerator
         // 3. The king is not in check, does not pass through, nor lands on an
         //    attacked square. (The final square is checked here as well, so the
         //    generated castle is already legal.)
-        Color them = Board.OppositeColor(us);
-        ulong occupied = board.AllOccupancy;
-        int kingSq = us == Color.White ? 4 : 60; // e1 / e8
-
-        if (board.CastlingRights == CastlingRights.None
-            || !Bitboard.IsSet(board.Pieces(us, PieceType.King), kingSq)
-            || board.IsSquareAttacked(kingSq, them))
-            return;
-
         CastlingRights kingSide = us == Color.White ? CastlingRights.WhiteKingSide : CastlingRights.BlackKingSide;
         CastlingRights queenSide = us == Color.White ? CastlingRights.WhiteQueenSide : CastlingRights.BlackQueenSide;
+        int kingSq = us == Color.White ? 4 : 60; // e1 / e8
+
+        // This side's rights first: the attack test is the costly part.
+        if ((board.CastlingRights & (kingSide | queenSide)) == 0
+            || !Bitboard.IsSet(board.Pieces(us, PieceType.King), kingSq)
+            || board.IsInCheck())
+            return;
+
+        Color them = Board.OppositeColor(us);
+        ulong occupied = board.AllOccupancy;
 
         // Short castle: f1/g1 (or f8/g8) free and not attacked.
         if ((board.CastlingRights & kingSide) != 0

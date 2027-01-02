@@ -3615,9 +3615,12 @@ public sealed class AlphaBetaSearch
     // compressed file. A WDL result depends only on the position, so the memo
     // returns exactly what the probe would: same results, same nodes. Cleared
     // when the tables are reloaded (Syzygy.Generation).
-    private const int WdlCacheSize = 4096; // power of two
-    private readonly ulong[] _wdlCacheKeys = new ulong[WdlCacheSize];
-    private readonly sbyte[] _wdlCacheValues = new sbyte[WdlCacheSize]; // 0 empty, 1 no answer, 10 + WDL
+    // One word per entry: the key without its low 12 bits, which the slot
+    // implies (the size is a power of two, 4096 or more), and in their place
+    // the code: 0 empty, 1 no answer, 10 + WDL.
+    private const int WdlCacheSize = 1 << 18;
+    private const ulong WdlCodeMask = 0xFFF;
+    private readonly ulong[] _wdlCache = new ulong[WdlCacheSize];
     private int _wdlCacheGeneration = -1;
 
     // 'fromFile': false on a memo hit, true when the probe went to the tables.
@@ -3626,14 +3629,15 @@ public sealed class AlphaBetaSearch
         int generation = Tablebases.Syzygy.Generation;
         if (generation != _wdlCacheGeneration)
         {
-            Array.Clear(_wdlCacheValues);
+            Array.Clear(_wdlCache);
             _wdlCacheGeneration = generation;
         }
 
         ulong key = board.ZobristKey;
         int slot = (int)(key & (WdlCacheSize - 1));
-        sbyte cached = _wdlCacheValues[slot];
-        if (cached != 0 && _wdlCacheKeys[slot] == key)
+        ulong entry = _wdlCache[slot];
+        int cached = (int)(entry & WdlCodeMask);
+        if (cached != 0 && ((entry ^ key) & ~WdlCodeMask) == 0)
         {
             wdl = cached == 1 ? default : (Tablebases.WdlScore)(cached - 10);
             fromFile = false;
@@ -3642,8 +3646,7 @@ public sealed class AlphaBetaSearch
 
         fromFile = true;
         bool ok = Tablebases.Syzygy.ProbeWdl(board, out wdl);
-        _wdlCacheKeys[slot] = key;
-        _wdlCacheValues[slot] = ok ? (sbyte)(10 + (int)wdl) : (sbyte)1;
+        _wdlCache[slot] = (key & ~WdlCodeMask) | (uint)(ok ? 10 + (int)wdl : 1);
         return ok;
     }
 
@@ -4102,6 +4105,12 @@ public sealed class AlphaBetaSearch
                 : -MaxDtz / 2 + (-dtz + rule50Count)
          : 0;
 
+    private bool TooManyMenToProbe(Board board, int depth)
+    {
+        int men = System.Numerics.BitOperations.PopCount(board.AllOccupancy);
+        return men > _tbMaxMen || (men == _tbMaxMen && depth < _tbMinProbeDepth);
+    }
+
     // 'excluded' is the singular-extension verification mode: that one move is
     // skipped and the node must NOT use its own TT entry (which describes the
     // search WITH the move) nor store its result (it describes a different,
@@ -4109,6 +4118,31 @@ public sealed class AlphaBetaSearch
     private int Negamax(Board board, int depth, int alpha, int beta, int ply, bool allowNull,
                         bool cutNode, Move excluded = default)
     {
+        // A horizon node is quiescence's: it repeats the draw tests and the
+        // table probe made here, so go straight there when nothing below could
+        // answer first (no tablebase probe possible, no TT-cutoff variant on,
+        // and a window the mate-distance clamp narrows without closing).
+        if (depth <= 0 && ply < MaxPly && excluded == Move.None && !SearchStats
+            && UseTtNoPvCutoff && !UseTtRule50Guard && !UseTtCutoffHistory
+            && (_rootInTb || TooManyMenToProbe(board, depth)))
+        {
+            int low = alpha, high = beta;
+            if (UseMateDistancePruning)
+            {
+                low = Math.Max(low, -MateScore + ply);
+                high = Math.Min(high, MateScore - (ply + 1));
+            }
+            if (low < high)
+            {
+                // The one piece of node state another node can still read: a
+                // null-move verification runs at its caller's ply.
+                if (UseCutoffCountLmrAllNode)
+                    _stackCutoff[ply + 2] = 0;
+                return Quiescence(board, low, high, ply, genChecks: UseQsChecks,
+                                  pvHint: UsePvWindowEarly ? (beta - alpha != 1 ? 1 : 0) : -1);
+            }
+        }
+
         if ((++_nodes & (StopCheckInterval - 1)) == 0)
             CheckStop();
         if (_stopped)
@@ -4160,7 +4194,7 @@ public sealed class AlphaBetaSearch
         }
         if (_strictRepetition
                 ? board.IsRepetition(ply)
-                : board.HalfmoveClock >= 4 && board.CountRepetitions() >= 1)
+                : board.IsRepeatedPosition())
             return DrawScore(ply);
         if (GameState.IsDeadPosition(board))
             return DrawScore(ply);
@@ -4761,6 +4795,7 @@ public sealed class AlphaBetaSearch
             MoveGenerator.GeneratePseudoLegalMoves(board, captures, capturesOnly: true);
             MovePicker.OrderCaptures(captures, board, _captureHistory);
             Color mover = board.SideToMove;
+            ulong probLegalityMask = 0; // Built at the first move made.
 
             for (int i = 0; i < captures.Count; i++)
             {
@@ -4786,10 +4821,13 @@ public sealed class AlphaBetaSearch
                 // ContinuationCorrectionKey, and it is silent when it happens.
                 int movedPiece = ContinuationHistory.PieceIndex(mover, board.PieceTypeAt(move.From));
                 int probVictim = move.IsCapture ? CaptureHistory.VictimIndex(board, move) : 6;
+                if (probLegalityMask == 0)
+                    probLegalityMask = board.LegalityTestMask(inCheck);
+                bool testLegality = Board.NeedsLegalityTest(move, probLegalityMask);
                 _incremental?.PushMove(board, move);
                 board.MakeMove(move);
                 _tt.Prefetch(board.ZobristKey);
-                if (board.IsSquareAttacked(board.KingSquare(mover), board.SideToMove))
+                if (testLegality && board.IsSquareAttacked(board.KingSquare(mover), board.SideToMove))
                 {
                     board.UnmakeMove();
                     _incremental?.Pop();
@@ -5045,6 +5083,7 @@ public sealed class AlphaBetaSearch
         int moveCount = 0;
         int quietsSearched = 0;
         int quietsPruned = 0;    // removed by HistoryPrune (HistoryPruneCounts)
+        ulong legalityMask = 0;  // See Board.LegalityTestMask; built at the first move made.
         bool skipQuiets = false; // pruning ladder: LMP at every depth
         int stage = 0; // 0 = only TT move in the list, 1 = captures appended, 2 = quiets appended
         // Direct-check masks for the futility exemption, built on first use.
@@ -5078,14 +5117,21 @@ public sealed class AlphaBetaSearch
             // must wait until after the quiets). Loops because a stage can
             // come up empty (no captures / no quiets).
             bool exhausted = false;
-            while (i == moves.Count || (stage == 1 && moves.Scores[i] < 0))
+            while (true)
             {
+                // Lazy SEE: a capture is tested only when it is next to be
+                // served; a losing one moves to the back of the list and its
+                // successor takes this index.
+                if (stage == 1 && i < moves.Count
+                    && MovePicker.DemoteIfLosing(moves, i, board, UseGoodCaptureSlack))
+                    continue;
+                if (i < moves.Count && (stage != 1 || moves.Scores[i] >= 0))
+                    break;
                 if (stage == 0)
                 {
                     stage = 1;
                     MoveGenerator.AppendCaptureMoves(board, moves);
-                    MovePicker.ScoreAndSortCaptures(moves, i, board, _captureHistory,
-                        UseGoodCaptureSlack);
+                    MovePicker.ScoreAndSortCapturesLazy(moves, i, board, _captureHistory);
                 }
                 else if (stage == 1)
                 {
@@ -5188,7 +5234,7 @@ public sealed class AlphaBetaSearch
                             & ~board.Pieces(stm, PieceType.Pawn)
                             & ~board.Pieces(stm, PieceType.King)) == 1;
                     if ((alpha >= 0 || !lastPiece)
-                        && StaticExchangeEvaluator.Evaluate(board, move) < -margin)
+                        && !StaticExchangeEvaluator.IsAtLeast(board, move, -margin))
                         continue;
                 }
                 else if (isQuiet && GivesDirectCheck(board, move))
@@ -5206,7 +5252,7 @@ public sealed class AlphaBetaSearch
                             & ~board.Pieces(stm, PieceType.Pawn)
                             & ~board.Pieces(stm, PieceType.King)) == 1;
                     if ((alpha >= 0 || !lastPieceQ)
-                        && StaticExchangeEvaluator.Evaluate(board, move) < -85 * depth)
+                        && !StaticExchangeEvaluator.IsAtLeast(board, move, -85 * depth))
                         continue;
                 }
                 else if (isQuiet && (nonPv || UsePvQuietPrune))
@@ -5252,8 +5298,8 @@ public sealed class AlphaBetaSearch
                     }
 
                     ladAdjusted = Math.Max(ladAdjusted, 0);
-                    if (StaticExchangeEvaluator.Evaluate(board, move)
-                        < -11 * ladAdjusted * ladAdjusted)
+                    if (!StaticExchangeEvaluator.IsAtLeast(board, move,
+                            -11 * ladAdjusted * ladAdjusted))
                         continue;
                 }
             }
@@ -5317,8 +5363,8 @@ public sealed class AlphaBetaSearch
                 // (its 23 is in units where a pawn is 208); its width, 11,
                 // measured flat (QuietSeeTight, removed 2026-10-04).
                 if (UseQuietSeePrune && depth <= SearchParams.QuietSeeDepth
-                    && StaticExchangeEvaluator.Evaluate(board, move)
-                       < -SearchParams.QuietSeeMargin * depth * depth)
+                    && !StaticExchangeEvaluator.IsAtLeast(board, move,
+                           -SearchParams.QuietSeeMargin * depth * depth))
                     continue;
 
                 // Futility pruning (reference parent-node shape): if the static
@@ -5418,7 +5464,7 @@ public sealed class AlphaBetaSearch
                         // where the child is at most one ply, and only a check
                         // that does not hang material (SEE >= 0).
                         exempt = (checkMask & toBit) != 0 && depth <= 2
-                            && StaticExchangeEvaluator.Evaluate(board, move) >= 0;
+                            && StaticExchangeEvaluator.IsAtLeast(board, move, 0);
                     }
                     if (!exempt)
                     {
@@ -5482,8 +5528,10 @@ public sealed class AlphaBetaSearch
             // continuation-history table is 2.3 MB, so that lookup is a likely
             // cache miss bought for a move that is never made.
             int movePieceIdx = ContinuationHistory.PieceIndex(stm, board.PieceTypeAt(move.From));
-            int moveHistory = 2 * _history.Get(stm, move)
-                + (prevPiece >= 0 ? _contHist[0].Get(prevPiece, prevTo, movePieceIdx, move.To) : 0);
+            int butterfly = _history.Get(stm, move);
+            int continuation = prevPiece >= 0
+                ? _contHist[0].Get(prevPiece, prevTo, movePieceIdx, move.To) : 0;
+            int moveHistory = 2 * butterfly + continuation;
 
             // The victim, read while it is still ON the board. The LMR block
             // below computes a statScore that needs it, and that block runs
@@ -5501,13 +5549,17 @@ public sealed class AlphaBetaSearch
             _stackVictim[ply] = victimIdx;
             _stackStatScore[ply] = moveHistory - StatScoreOffset;
             _stackMoveCount[ply] = moveCount;
+            if (legalityMask == 0)
+                legalityMask = board.LegalityTestMask(inCheck);
+            bool testLegality = Board.NeedsLegalityTest(move, legalityMask);
+            _tt.Prefetch(board.PredictKey(move));
             _incremental?.PushMove(board, move);
             board.MakeMove(move);
             _tt.Prefetch(board.ZobristKey);
 
             // Lazy legality: a pseudo-legal move that leaves our king attacked
             // is discarded here, at the only make it will ever get.
-            if (board.IsSquareAttacked(board.KingSquare(stm), board.SideToMove))
+            if (testLegality && board.IsSquareAttacked(board.KingSquare(stm), board.SideToMove))
             {
                 board.UnmakeMove();
                 _incremental?.Pop();
@@ -5515,6 +5567,7 @@ public sealed class AlphaBetaSearch
                 continue;
             }
             _incremental?.CompleteThreatDelta(board);
+            _corrections.Prefetch(board, CorrectionHistorySet.ContinuationKey(movePieceIdx, move.To));
 
             int score;
 
@@ -5608,8 +5661,8 @@ public sealed class AlphaBetaSearch
                             // _contHist), so the term was always zero and is not
                             // read; the +20.9 that shipped this consumer was
                             // measured with exactly this arithmetic.
-                            : (SearchParams.StatQuietHist * _history.Get(stm, move)
-                               + SearchParams.StatQuietCont * ContLevel(0, ply, movePieceIdx, move.To)) / 1024;
+                            : (SearchParams.StatQuietHist * butterfly
+                               + SearchParams.StatQuietCont * continuation) / 1024;
                         if (_ssQuiet != null)
                             RecordStatScore(move.IsCapture, statScore);
                         r -= statScore
@@ -6066,7 +6119,7 @@ public sealed class AlphaBetaSearch
     // promoted piece and reports only the captured victim (or one pawn for a
     // quiet promotion), grossly understating their material gain.
     private static bool PassesProbCutSeeGate(Board board, Move move, int threshold)
-        => move.IsPromotion || StaticExchangeEvaluator.Evaluate(board, move) >= threshold;
+        => move.IsPromotion || StaticExchangeEvaluator.IsAtLeast(board, move, threshold);
 
     // Quiescence search: at the horizon, keep searching forcing moves until the
     // position is quiet, then evaluate. This removes the horizon effect: a
@@ -6146,7 +6199,7 @@ public sealed class AlphaBetaSearch
         }
         if (_strictRepetition
                 ? board.IsRepetition(ply)
-                : board.HalfmoveClock >= 4 && board.CountRepetitions() >= 1)
+                : board.IsRepeatedPosition())
             return DrawScore(ply);
         if (GameState.IsDeadPosition(board))
             return DrawScore(ply);
@@ -6345,6 +6398,7 @@ public sealed class AlphaBetaSearch
 
         Color us = board.SideToMove;
         int moveCount = 0;
+        ulong legalityMask = 0; // Built at the first move made.
 
         for (int i = 0; i < moves.Count; i++)
         {
@@ -6404,13 +6458,15 @@ public sealed class AlphaBetaSearch
                 // Even the margin itself cannot reach alpha and the exchange
                 // does not bridge the gap on material: skip, again keeping the
                 // bound honest (reference: min(alpha, futilityBase)).
-                if (futilityBase <= alpha
-                    && StaticExchangeEvaluator.Evaluate(board, move) <= 0)
+                if (futilityBase <= alpha)
                 {
-                    int bound = Math.Min(alpha, futilityBase);
-                    if (bound > bestScore)
-                        bestScore = bound;
-                    continue;
+                    if (!StaticExchangeEvaluator.IsAtLeast(board, move, 1))
+                    {
+                        int bound = Math.Min(alpha, futilityBase);
+                        if (bound > bestScore)
+                            bestScore = bound;
+                        continue;
+                    }
                 }
 
                 // Deep-losing captures never pay off at the horizon. The
@@ -6419,9 +6475,11 @@ public sealed class AlphaBetaSearch
                 // looser than the old SEE >= 0 rule on purpose: a slightly
                 // losing capture can still be the move that resolves a
                 // tactic, and ProbCut/NMP verify their captures through here.
-                if (move.IsCapture
-                    && StaticExchangeEvaluator.LosesAtLeast(board, move,
-                           threshold: SearchParams.QsSeeThreshold))
+                // A capture that has just proved SEE > 0 above cannot lose
+                // anything (the threshold is never negative), so the exchange
+                // is played out once per capture.
+                else if (StaticExchangeEvaluator.LosesAtLeast(board, move,
+                             threshold: SearchParams.QsSeeThreshold))
                     continue;
             }
 
@@ -6437,18 +6495,24 @@ public sealed class AlphaBetaSearch
                 _stackVictim[ply] = move.IsCapture ? CaptureHistory.VictimIndex(board, move) : 6;
             }
 
+            if (legalityMask == 0)
+                legalityMask = board.LegalityTestMask(inCheck);
+            bool testLegality = Board.NeedsLegalityTest(move, legalityMask);
+            _tt.Prefetch(board.PredictKey(move));
             _incremental?.PushMove(board, move);
             board.MakeMove(move);
             _tt.Prefetch(board.ZobristKey);
 
             // Discard moves that leave our own king in check.
-            if (board.IsSquareAttacked(board.KingSquare(us), board.SideToMove))
+            if (testLegality && board.IsSquareAttacked(board.KingSquare(us), board.SideToMove))
             {
                 board.UnmakeMove();
                 _incremental?.Pop();
                 continue;
             }
             _incremental?.CompleteThreatDelta(board);
+            // The child reads these entries only if it has to evaluate.
+            _corrections.Prefetch(board, ContinuationCorrectionKey(ply + 1));
 
             moveCount++;
             int score = -Quiescence(board, -beta, -alpha, ply + 1, entryPly: entryPly);
@@ -6634,7 +6698,7 @@ public sealed class AlphaBetaSearch
         int margin = 85 * depth + captHist * CaptureSeeHistK / 1024;
         return margin >= 0
             ? StaticExchangeEvaluator.LosesAtLeast(board, move, margin)
-            : StaticExchangeEvaluator.Evaluate(board, move) < -margin;
+            : !StaticExchangeEvaluator.IsAtLeast(board, move, -margin);
     }
 
     // Noa's Zobrist key deliberately omits the halfmove clock. A decisive TT

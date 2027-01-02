@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using NoaChess.Core;
 using NoaChess.Engine.Search;
 
@@ -29,12 +32,21 @@ public sealed class CorrectionHistory
 
     // FLAT, not int[2, TableSize]: read on every corrected static evaluation.
     // Layout: side * TableSize + slot.
-    private readonly int[] _entries = new int[2 * TableSize];
+    // Pinned, so that Prefetch can take an entry's address.
+    private readonly int[] _entries = GC.AllocateArray<int>(2 * TableSize, pinned: true);
 
     private static int Index(Board board, ulong key)
         => ((int)board.SideToMove * TableSize) + (int)(key & (TableSize - 1));
 
     public void Clear() => Array.Clear(_entries);
+
+    // Brings this position's entry into L1 ahead of the read.
+    public unsafe void Prefetch(Board board, ulong key)
+    {
+        if (Sse.IsSupported)
+            Sse.Prefetch0(Unsafe.AsPointer(ref Unsafe.Add(
+                ref MemoryMarshal.GetArrayDataReference(_entries), Index(board, key))));
+    }
 
     // Raw (still scaled) entry for this position. The caller combines several
     // tables before dividing, so that rounding happens once at the end instead

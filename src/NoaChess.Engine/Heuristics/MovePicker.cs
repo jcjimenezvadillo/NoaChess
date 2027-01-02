@@ -26,6 +26,9 @@ public static class MovePicker
     private const int GoodCaptureBase = 5_000_000;
     private const int PromotionBase = 4_000_000;
     private const int LosingCaptureBase = -5_000_000;
+    // Anything at or above this is a capture in the good band: capture scores
+    // stay within a few tens of thousands of their base.
+    private const int GoodCaptureFloor = (GoodCaptureBase + PromotionBase) / 2;
     // Settable, not const (audit 2026-09-07): both magnitudes were chosen by
     // argument, never by measurement, and they sit in a quiet score whose whole
     // learned range is about +-15k. The reference adds 16384 for a check into
@@ -155,11 +158,15 @@ public static class MovePicker
 
     // Capture-only variant used by quiescence search (no killers/history: only
     // captures are searched there).
+    // Captures and promotions never read the quiet context, killers or
+    // history, so none of them is built here.
     public static void OrderCaptures(MoveList moves, Board board,
-                                     CaptureHistory? captureHistory = null) =>
-        Order(moves, board, Move.None, NoKillers, NoHistory, 0,
-              contHist: default, counterMove: Move.None,
-              captureHistory: captureHistory);
+                                     CaptureHistory? captureHistory = null)
+    {
+        if (moves.Count < 2)
+            return;
+        ScoreAndSortCaptures(moves, 0, board, captureHistory);
+    }
 
     // ---------- Staged-picker range helpers ----------
     // The staged loop in AlphaBetaSearch appends captures and quiets to the
@@ -186,6 +193,57 @@ public static class MovePicker
         SortRange(moves, from);
     }
 
+    // Staged-picker form of ScoreAndSortCaptures: every capture is scored into
+    // the good band and sorted WITHOUT running SEE; DemoteIfLosing runs the
+    // exchange test when a capture is about to be served. A node that cuts
+    // after one or two captures then pays for those tests only, and the served
+    // order is the one the eager form produces.
+    public static void ScoreAndSortCapturesLazy(MoveList moves, int from, Board board,
+                                                CaptureHistory? captureHistory)
+    {
+        Move[] items = moves.Moves;
+        int[] scores = moves.Scores;
+        int count = moves.Count;
+        Color us = board.SideToMove;
+        for (int i = from; i < count; i++)
+        {
+            Move move = items[i];
+            scores[i] = move.IsCapture
+                ? GoodCaptureBase + CaptureOrderingScore(move, board, us, captureHistory)
+                : PromotionBase + PieceValue[(int)move.PromotionPiece];
+        }
+        SortRange(moves, from);
+    }
+
+    // For a list built by ScoreAndSortCapturesLazy: when the entry about to be
+    // served is a capture still in the good band that loses the exchange, it is
+    // rescored into the losing band and moved behind everything else, and the
+    // caller looks at the same index again. Demotions happen in descending
+    // score order, so appending keeps the losers sorted (and stably so).
+    public static bool DemoteIfLosing(MoveList moves, int index, Board board, bool captureSlack)
+    {
+        int[] scores = moves.Scores;
+        int score = scores[index];
+        if (score < GoodCaptureFloor)
+            return false; // A promotion, or already demoted.
+
+        Move[] items = moves.Moves;
+        Move move = items[index];
+        int captureScore = score - GoodCaptureBase;
+        if (!LosesExchange(board, move, captureScore, captureSlack))
+            return false;
+
+        int last = moves.Count - 1;
+        for (int j = index; j < last; j++)
+        {
+            items[j] = items[j + 1];
+            scores[j] = scores[j + 1];
+        }
+        items[last] = move;
+        scores[last] = LosingCaptureBase + captureScore;
+        return true;
+    }
+
     // Scores moves[quietsFrom..Count) as quiets (killers, counter move,
     // history), then sorts moves[sortFrom..Count). sortFrom may sit earlier
     // than quietsFrom so unserved losing captures merge into the same order -
@@ -200,11 +258,8 @@ public static class MovePicker
         Move[] items = moves.Moves;
         int[] scores = moves.Scores;
         int count = moves.Count;
-        QuietOrderingContext quietContext = BuildQuietOrderingContext(board);
-        for (int i = quietsFrom; i < count; i++)
-            scores[i] = Score(items[i], board, Move.None, killers, history, ply,
-                              contHist, counterMove,
-                              captureHistory: null, quietContext: quietContext);
+        ScoreQuiets(items, scores, quietsFrom, count, board, killers, history, ply,
+                    contHist, counterMove);
 
         if (depth is int searchDepth)
         {
@@ -345,7 +400,7 @@ public static class MovePicker
                              KillerTable killers, HistoryTable history, int ply,
                              in ContinuationContext contHist,
                              Move counterMove, CaptureHistory? captureHistory = null,
-                             QuietOrderingContext quietContext = default,
+                             in QuietOrderingContext quietContext = default,
                              bool captureSlack = false)
     {
         if (move == ttMove)
@@ -356,26 +411,7 @@ public static class MovePicker
             int captureScore = CaptureOrderingScore(
                 move, board, board.SideToMove, captureHistory);
 
-            // SEE decides the band: winning/equal exchanges up front, losing
-            // ones at the very back. Inside either band, seven times the
-            // victim value supplies the material prior and capture history
-            // learns which exchanges actually work in searched positions.
-            // With captureSlack the bar is the reference's SEE >= -score/18:
-            // a well-reputed capture of a valuable piece may lose a little
-            // (a defended BxN is SEE -10 here) and still be served early. A
-            // negative score raises the bar above zero, as it does there.
-            bool losing;
-            if (!captureSlack)
-                losing = StaticExchangeEvaluator.LosesAtLeast(board, move);
-            else
-            {
-                int slack = captureScore / 18;
-                losing = !move.IsPromotion
-                    && (slack >= 0
-                        ? StaticExchangeEvaluator.LosesAtLeast(board, move, slack)
-                        : StaticExchangeEvaluator.Evaluate(board, move) < -slack);
-            }
-            return losing
+            return LosesExchange(board, move, captureScore, captureSlack)
                 ? LosingCaptureBase + captureScore
                 : GoodCaptureBase + captureScore;
         }
@@ -388,6 +424,35 @@ public static class MovePicker
         // signals. A killer or counter move accumulates its own history like
         // any other quiet, so a refutation that keeps working here compounds
         // its bonus instead of being pinned to a fixed rank.
+        return QuietScore(move, board, board.SideToMove, killers, history, ply,
+                          contHist, counterMove, quietContext);
+    }
+
+    // The quiet half of Score as its own loop: one call per batch, the context
+    // by reference instead of eight words copied for every move, and none of
+    // the TT and capture tests for moves the quiet generator produced.
+    private static void ScoreQuiets(Move[] items, int[] scores, int from, int count,
+                                    Board board, KillerTable killers, HistoryTable history,
+                                    int ply, in ContinuationContext contHist, Move counterMove)
+    {
+        QuietOrderingContext quietContext = BuildQuietOrderingContext(board);
+        Color us = board.SideToMove;
+        for (int i = from; i < count; i++)
+        {
+            Move move = items[i];
+            scores[i] = move.IsCapture || move.IsPromotion
+                ? Score(move, board, Move.None, killers, history, ply,
+                        contHist, counterMove, captureHistory: null, quietContext)
+                : QuietScore(move, board, us, killers, history, ply,
+                             contHist, counterMove, quietContext);
+        }
+    }
+
+    private static int QuietScore(Move move, Board board, Color us,
+                                  KillerTable killers, HistoryTable history, int ply,
+                                  in ContinuationContext contHist, Move counterMove,
+                                  in QuietOrderingContext quietContext)
+    {
         PieceType mover = board.PieceTypeAt(move.From);
 
         // Butterfly history at 1x, and NOT the reference's 2x, on purpose.
@@ -409,10 +474,10 @@ public static class MovePicker
         //
         // Also absent and worth its own experiment some day: this engine has no
         // pawn history, which is the other 2x term in that expression.
-        int quietScore = history.Get(board.SideToMove, move);
+        int quietScore = history.Get(us, move);
         if (contHist.IsActive)
         {
-            int piece = ContinuationHistory.PieceIndex(board.SideToMove, mover);
+            int piece = ContinuationHistory.PieceIndex(us, mover);
             quietScore += contHist.Sum(piece, move.To);
         }
 
@@ -441,6 +506,24 @@ public static class MovePicker
                     * (escapesThreat - entersThreat);
 
         return quietScore;
+    }
+
+    // SEE decides the band: winning/equal exchanges up front, losing ones at
+    // the very back. Inside either band, seven times the victim value supplies
+    // the material prior and capture history learns which exchanges actually
+    // work in searched positions. With captureSlack the bar is the reference's
+    // SEE >= -score/18: a well-reputed capture of a valuable piece may lose a
+    // little (a defended BxN is SEE -10 here) and still be served early. A
+    // negative score raises the bar above zero, as it does there.
+    private static bool LosesExchange(Board board, Move move, int captureScore, bool captureSlack)
+    {
+        if (!captureSlack)
+            return StaticExchangeEvaluator.LosesAtLeast(board, move);
+        int slack = captureScore / 18;
+        return !move.IsPromotion
+            && (slack >= 0
+                ? StaticExchangeEvaluator.LosesAtLeast(board, move, slack)
+                : !StaticExchangeEvaluator.IsAtLeast(board, move, -slack));
     }
 
     private static QuietOrderingContext BuildQuietOrderingContext(Board board)

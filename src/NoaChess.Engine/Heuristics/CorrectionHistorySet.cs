@@ -64,6 +64,19 @@ public sealed class CorrectionHistorySet
         _continuation.Clear();
     }
 
+    // Issued as soon as a move is made, for the entries the child's evaluation
+    // will be corrected with.
+    public void Prefetch(Board board, ulong continuationKey)
+    {
+        _pawn.Prefetch(board, board.PawnZobristKey);
+        _minor.Prefetch(board, board.MinorZobristKey);
+        _major.Prefetch(board, board.MajorZobristKey);
+        _nonPawn[0].Prefetch(board, board.NonPawnZobristKey(Color.White));
+        _nonPawn[1].Prefetch(board, board.NonPawnZobristKey(Color.Black));
+        if (continuationKey != 0)
+            _continuation.Prefetch(board, continuationKey);
+    }
+
     // Corrects a raw static evaluation. 'continuationKey' encodes the move that
     // led here (see ContinuationKey); pass 0 at the root or after a null move,
     // where there is no such move and the table has nothing to say.
