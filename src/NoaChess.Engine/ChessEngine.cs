@@ -15,7 +15,7 @@ namespace NoaChess.Engine;
 // finishing/cancelling one search before starting the next.
 public sealed class ChessEngine
 {
-    public const string Version = "6.7.21";
+    public const string Version = "6.7.22";
 
     private readonly AlphaBetaSearch _search = new(new ClassicalEvaluator());
 
@@ -852,6 +852,9 @@ public sealed class ChessEngine
     public bool HashInLargePages => _search.Tt.UsesLargePages;
     public int HashSizeMb => _search.Tt.SizeMb;
 
+    // Permill of the transposition table in use by the current search.
+    public int HashFull => _search.Tt.Hashfull();
+
     // Syzygy probing settings, driven by the UCI options of the same name.
     public int SyzygyProbeLimit { set => _search.SyzygyProbeLimit = value; }
     public int SyzygyProbeDepth { set => _search.SyzygyProbeDepth = value; }
@@ -1400,6 +1403,19 @@ public sealed class ChessEngine
             _helpersStale = true;        // helpers must clone the new evaluator
         }
         return true;
+    }
+
+    // Uses weights another engine already loaded: a process that runs many
+    // engines (the data generator) needs one copy of the network, not one each.
+    // The accumulators stay private to this engine.
+    public void UseNnueNetwork(NnueNetwork network)
+    {
+        _nnue = new NnueEvaluator(network);
+        if (NnueActive)
+        {
+            _search.SetEvaluator(_nnue);
+            _helpersStale = true;
+        }
     }
 
     public bool TryLoadNnueModel(ReadOnlySpan<byte> bytes, out string error)

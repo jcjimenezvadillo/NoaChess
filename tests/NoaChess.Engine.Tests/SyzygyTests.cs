@@ -264,6 +264,37 @@ public class SyzygyIntegrationTests
         }
     }
 
+    // Without the distance tables nothing at the root leads towards the next
+    // zeroing move, so a won root goes on probing in the search and the pawn
+    // move that keeps the win is chosen with a tablebase score. With them the
+    // root ranking does that and the probe stays off (one hit: the root).
+    [SyzygyFact]
+    public void WonRootRankedByWdlAlone_ScoresTheZeroingMoveAsAWin()
+    {
+        const string Won = "8/8/8/4K3/8/7P/3k4/8 w - - 0 1";
+        string subset = CreateSubset("KPvK.rtbw", "KQvK.rtbw", "KRvK.rtbw", "KBvK.rtbw", "KNvK.rtbw");
+        try
+        {
+            Syzygy.Init(subset);
+            var engine = new ChessEngine { SyzygyProbeLimit = 7 };
+            var board = new Board(Won);
+            var result = engine.FindBestMove(board, depth: 8);
+            Assert.True(engine.TbHits > 1, $"no probe in the search: {engine.TbHits} hit(s)");
+            Assert.True(result.Score >= AlphaBetaSearch.TbWin - 100, $"score {result.Score}, move {result.BestMove}");
+            Assert.StartsWith("h3", result.BestMove.ToString());
+
+            Syzygy.Init(TbPath);
+            var ranked = new ChessEngine { SyzygyProbeLimit = 7 };
+            ranked.FindBestMove(new Board(Won), depth: 8);
+            Assert.Equal(1, ranked.TbHits);
+        }
+        finally
+        {
+            Syzygy.Init(TbPath);
+            Directory.Delete(subset, recursive: true);
+        }
+    }
+
     [SyzygyFact]
     public void ProbeDepth_IsIgnoredBelowTheConfiguredCardinality()
     {

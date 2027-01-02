@@ -127,6 +127,11 @@ public sealed class AlphaBetaSearch
     // equal. See the probe guard in Negamax for the full reasoning.
     private bool _rootInTb;
 
+    // A won root that only the WDL tables ranked (no usable .rtbz): the
+    // in-search probe stays on, at a zeroing clock only, and a loss caps a PV
+    // node, so the capture or pawn move that keeps the win scores as one.
+    private bool _rootWdlOnlyWin;
+
     // The root is a plain tablebase LOSS (set by the root filter, 2026-09-07).
     // Distinct from _rootInTb on purpose: a lost root keeps the in-search
     // probe ON and lets it fire regardless of the fifty-move clock, so every
@@ -2278,6 +2283,7 @@ public sealed class AlphaBetaSearch
                 = _stLoop = _stLmrReduced = _stIir = _stLmrTtPvCut
                 = _stSgProbe = _stSgExt = _stSgMultiCut = _stSgNeg3 = _stSgNeg2 = 0;
         _rootInTb = false;
+        _rootWdlOnlyWin = false;
         _rootLostInTb = false;
         _rootTbResolved = false;
         _stopped = false;
@@ -3687,6 +3693,7 @@ public sealed class AlphaBetaSearch
                 _rootLostInTb = memo.LostInTb;
                 _rootTbResolved = memo.TbResolved;
                 _rootInTb = memo.InTb;
+                _rootWdlOnlyWin = memo.WdlOnlyWin;
                 TbHits += memo.TbHits;
                 return;
             }
@@ -3700,6 +3707,7 @@ public sealed class AlphaBetaSearch
             memo.LostInTb = _rootLostInTb;
             memo.TbResolved = _rootTbResolved;
             memo.InTb = _rootInTb;
+            memo.WdlOnlyWin = _rootWdlOnlyWin;
             memo.TbHits = TbHits - hitsBefore;
             memo.Serial = serial;
         }
@@ -3889,9 +3897,8 @@ public sealed class AlphaBetaSearch
         // DTZ first, always, with WDL only as the fallback when the .rtbz files
         // cannot answer. See the slack band below for how the queen sacrifice
         // is avoided without giving up the progress DTZ provides.
-        int bestRank;
-        if (!TryRankRootMovesByDtz(board, ranks, out bestRank)
-            && !TryRankRootMovesByWdl(board, ranks, out bestRank))
+        bool rankedByDtz = TryRankRootMovesByDtz(board, ranks, out int bestRank);
+        if (!rankedByDtz && !TryRankRootMovesByWdl(board, ranks, out bestRank))
             return;
 
         TbHits++;
@@ -3910,8 +3917,14 @@ public sealed class AlphaBetaSearch
         // instead of 0. The move stayed safe because the filter still ran, but
         // the score feeds the UCI output and anything reading it, including the
         // draw-offer rule in the bot.
-        _rootInTb = Tablebases.Syzygy.ProbeWdl(board, out var rootWdl)
-                 && rootWdl is Tablebases.WdlScore.Win or Tablebases.WdlScore.Loss;
+        //
+        // A WON root keeps the probe when only WDL ranked it, as the reference
+        // does: without the distance tables nothing at the root pulls towards
+        // the next zeroing move. See the probe guard for how that probe differs.
+        bool decisive = Tablebases.Syzygy.ProbeWdl(board, out var rootWdl)
+                        && rootWdl is Tablebases.WdlScore.Win or Tablebases.WdlScore.Loss;
+        _rootWdlOnlyWin = decisive && rootWdl == Tablebases.WdlScore.Win && !rankedByDtz;
+        _rootInTb = decisive && !_rootWdlOnlyWin;
 
         // Keep every move with the best TB rank, so the search still gets a
         // choice among equally optimal continuations.
@@ -4321,7 +4334,9 @@ public sealed class AlphaBetaSearch
         if (!_rootInTb
             && pieceCount <= _tbMaxMen
             && (pieceCount < _tbMaxMen || depth >= _tbMinProbeDepth)
-            && (tbClockOk || UseTbDrawProbeAlways) && ply > 0
+            // A won root ranked by WDL alone probes at a zeroing clock only:
+            // a win credited after a quiet move would not pull towards one.
+            && (tbClockOk || (UseTbDrawProbeAlways && !_rootWdlOnlyWin)) && ply > 0
             && excluded == Move.None)
         {
             bool probed = ProbeWdlCached(board, out var wdlScore, out bool fromFile);
@@ -4367,7 +4382,9 @@ public sealed class AlphaBetaSearch
                 // the evaluation still sees. Without it the flat -TbWin+ply
                 // rewards delaying TB ENTRY rather than the defeat, which is
                 // how a lost engine lets a pawn promote instead of taking it.
-                bool capLoss = UseTbPvCap && pvWindow
+                // The WDL-only won root needs the ceiling too: without it the
+                // zeroing move loses its tablebase score in the PV re-search.
+                bool capLoss = (UseTbPvCap || _rootWdlOnlyWin) && pvWindow
                                && tbBound == BoundType.UpperBound;
 
                 // Only cut when the bound actually resolves the window; an
@@ -4406,8 +4423,13 @@ public sealed class AlphaBetaSearch
 
         // ---- Horizon: switch to quiescence instead of a raw evaluation ----
         if (depth <= 0)
+        {
+            // Quiescence counts this node itself; counted here as well, every
+            // horizon node weighed double in nodes, nps and node limits.
+            _nodes--;
             return Quiescence(board, alpha, beta, ply, genChecks: UseQsChecks,
                               pvHint: UsePvWindowEarly ? (pvWindowAtEntry ? 1 : 0) : -1);
+        }
 
         // Only now, past every early return above. Same board, so the same
         // answer as computing it at the top - just not paid by the nodes that

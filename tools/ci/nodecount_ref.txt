@@ -1,5 +1,8 @@
-180064
+141713
 
+# 6.7.22: horizon nodes are counted once (they were counted by Negamax and again by
+# Quiescence); the tree at a fixed depth is the same, only the count differs
+# (180064 before).
 # 6.7.20: Tune_TtCutHistMul 9 -> 12 by default, no change (re-verified against the built exe with
 # tools/ci/check_nodecount.ps1; the classical-evaluator bench's positions and depth do not
 # exercise enough non-PV TT cutoffs for the heavier history bonus to reorder moves).

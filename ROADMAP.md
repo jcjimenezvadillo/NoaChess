@@ -306,6 +306,7 @@ eval-scale recalibration (measured -61.7), and the competition opening book (def
 
 | Version | CCRL Elo | Status |
 |---------|----------|--------|
+| **6.7.22** | **SHIPPED 2027-01-02: horizon nodes counted once; remaining audit fixes.** `hashfull`, TB probe kept in a WDL-only won root, the data generator shares one network. CI node count 141713 (same tree). Match against 6.7.21 at 10+0.1: +0.3 +/- 5.0 Elo, 4,316 games, SPRT [-6, 0] passed. |
 | **6.7.21** | **SHIPPED 2027-01-02: audit fixes, fixed-depth search unchanged.** Match against 6.7.20 at 10+0.1: +0.1 +/- 6.4 Elo, 2,505 games, SPRT [-8, 0] passed. |
 | **6.7.20** | **SHIPPED 2026-12-26: TtCutHistMul 9 -> 12.** The option is read only with `TtCutoffHistory`, which has been off since v6.7.11: **no change in play**; the +16.8 reported was noise of the test harness. |
 | **6.7.19** | **SHIPPED 2026-12-26: the transposition table no longer asks for large pages (`LargePages` off).** +5.9 +/- 4.5 Elo over 5,754 games. |

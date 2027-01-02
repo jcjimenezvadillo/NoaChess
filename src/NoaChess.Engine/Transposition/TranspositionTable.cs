@@ -110,6 +110,21 @@ public sealed unsafe class TranspositionTable
         _generation = 1;
     }
 
+    // Permill of the table written or hit during the current search, sampled
+    // over the first 1,000 entries.
+    public int Hashfull()
+    {
+        const int Sample = 1000;
+        int used = 0;
+        for (int i = 0; i < Sample; i++)
+        {
+            ref TTEntry entry = ref EntryAt(i);
+            if (entry.GenBound != 0 && entry.Generation == _generation)
+                used++;
+        }
+        return used * 1000 / Sample;
+    }
+
     // Called once at the start of every search ("go"): ages every existing
     // entry by one generation step.
     public void NewSearch() => _generation = _generation % GenerationCycle + 1;
