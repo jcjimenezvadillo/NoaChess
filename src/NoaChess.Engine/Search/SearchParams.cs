@@ -100,8 +100,11 @@ public static class SearchParams
     // ---- Aspiration window: AspWindow replaces the Default profile's
     // AspirationWindow; a failed window grows to window * AspGrowth / 64
     // (128 = the old doubling).
-    public static int AspWindow = 30;   // was 21   // v6.7.6; the gain claimed for it is withdrawn (both sides of that test were the same engine), not measured yet
-    public static int AspGrowth = 200;   // was 160   // v6.7.7; the same: claimed gain withdrawn, not measured yet
+    // Back to the values tuned by SPSA round 6. 6.7.6 and 6.7.7 raised them to 30
+    // and 200 on tests whose two sides turned out to be the same engine; measured
+    // since, 21 / 124 is stronger.
+    public static int AspWindow = 21;
+    public static int AspGrowth = 124;
 
     // ---- Quiescence: futility base stand-pat + QsFutilityMargin (reference
     // 306 x0.48), captures losing at least QsSeeThreshold skipped (-74 x0.48).

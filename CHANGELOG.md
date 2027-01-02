@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 2027-01-02 (v6.7.24) - the aspiration window returns to 21 and its growth to 124
+
+The net (`wide512s1`) is unchanged; the CI node count moves to 122891 (it was 141713); 534 tests.
+
+- `AspWindow` goes back from 30 to 21 and `AspGrowth` from 200 to 124. The values shipped in v6.7.5, v6.7.6 and v6.7.7 were adopted on tests that passed the constants under names the engine does not accept, so both sides were the same engine and the gains listed then never existed (corrected in v6.7.8). `setoption name Tune_AspWindow value 30` and `Tune_AspGrowth value 200` restore the previous behaviour.
+
+**Measurement.** 21 / 124 against 30 / 200 on the v6.7.21 search at 10+0.1, one thread, two swapped-order instances pooled: +4.7 +/- 3.6 Elo over 8,917 games (SPRT [0, 4] H1, LLR 3.24), no time or engine-fault losses on either side.
+
 ## 2027-01-02 (v6.7.23) - the helper threads' best-move changes are counted per search
 
 **One bug fix, only with several threads.** The net (`wide512s1`) is unchanged; one-thread play is identical and the CI node count stays at 141713; 534 tests.

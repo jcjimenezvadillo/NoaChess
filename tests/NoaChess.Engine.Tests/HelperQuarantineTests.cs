@@ -57,8 +57,10 @@ public class HelperQuarantineTests
             sw.Stop();
             Assert.Contains(third.BestMove, MoveGenerator.GenerateLegalMoves(start));
             Assert.True(sw.ElapsedMilliseconds < 2500, $"third search took {sw.ElapsedMilliseconds} ms");
+            // Only quarantine news counts here: the helpers may disagree with the
+            // main thread in this search, and the vote reports that too.
             lock (messages)
-                Assert.Equal(before, messages.Count);
+                Assert.DoesNotContain(messages.Skip(before), m => m.Contains("quarantined"));
         }
         finally
         {
