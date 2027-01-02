@@ -273,9 +273,20 @@ class NoaNnue(nn.Module):
         ft_weight, ft_bias = self.ft.weight, self.ft_bias
         l1_weight, l1_bias = self.l1.weight, self.l1.bias
         out_weight, out_bias = self.out.weight, self.out.bias
+        # A factorized transformer must be rounded AFTER folding: export rounds
+        # real + virtual once, and rounding the two rows apart lands up to one
+        # step away from that. The fold is done here, so the bag then reads the
+        # real rows only; gradients reach both through the sum.
+        folded = self.qat and self.factorized
         if self.qat:
             # Every scale below is the one export_model.py uses for that tensor.
-            ft_weight = fake_quantize_weights(ft_weight, self.qa)
+            if folded:
+                virtual = ft_weight[self.virtual_base:self.virtual_base + PS_NB]
+                rows = ft_weight[:INPUT_SIZE] + virtual.repeat(KING_BUCKET_COUNT, 1)
+                ft_weight = torch.cat([fake_quantize_weights(rows, self.qa),
+                                       rows.new_zeros(1, self.ft_out)])
+            else:
+                ft_weight = fake_quantize_weights(ft_weight, self.qa)
             ft_bias = fake_quantize_weights(ft_bias, self.qa)
             l1_weight = fake_quantize_weights(l1_weight, QB)
             l1_bias = fake_quantize_weights(l1_bias, self.qa * QB)
@@ -283,11 +294,18 @@ class NoaNnue(nn.Module):
             out_bias = fake_quantize_weights(out_bias, self.qa * QB)
 
         threat_weight = self.threat_ft.weight if self.threats else None
+        # Factorized threats are folded before rounding too, as above.
+        folded_threats = folded and self.threats
         if self.threats and self.qat:
             # Same grid as the HalfKA transformer: both sum into one int16
             # accumulator, so both have to be quantised to the same scale or the
             # sum lands off the grid the engine holds.
-            threat_weight = fake_quantize_weights(threat_weight, self.qa)
+            if folded_threats:
+                rows = self._folded_threat_rows()
+                threat_weight = torch.cat([fake_quantize_weights(rows, self.qa),
+                                           rows.new_zeros(1, self.ft_out)])
+            else:
+                threat_weight = fake_quantize_weights(threat_weight, self.qa)
 
         coarse_weight = self.coarse_ft.weight if self.coarse else None
         if self.coarse and self.qat:
@@ -299,8 +317,8 @@ class NoaNnue(nn.Module):
             # the weights and the bias on the 1/qa grid, an integer number of
             # them sums to a grid point exactly, which is what the engine's
             # int16 accumulator holds.
-            acc = F.embedding_bag(self._indices(feats), ft_weight, mode="sum",
-                                  padding_idx=self.pad_index) + ft_bias
+            acc = F.embedding_bag(self._indices(feats, folded), ft_weight, mode="sum",
+                                  padding_idx=INPUT_SIZE if folded else self.pad_index) + ft_bias
             if self.threats:
                 # Summed BEFORE the clamp, into the same accumulator, exactly as
                 # NnueAccumulator.Refresh does it. Clamping the two separately
@@ -311,11 +329,16 @@ class NoaNnue(nn.Module):
                 # index outright. HalfKA goes through _indices for the same
                 # reason; threats need their own because their pad row is at a
                 # different offset.
-                idx = torch.where(threat_feats < 0,
-                                  torch.full_like(threat_feats, self.threat_pad),
+                # In a folded table the padding row follows the real ones and
+                # takes the virtual indices too: they are already inside.
+                pad = threats_mod.THREAT_INPUT_SIZE if folded_threats else self.threat_pad
+                unused = threat_feats < 0
+                if folded_threats:
+                    unused = unused | (threat_feats >= pad)
+                idx = torch.where(unused, torch.full_like(threat_feats, pad),
                                   threat_feats).long()
                 acc = acc + F.embedding_bag(idx, threat_weight, mode="sum",
-                                            padding_idx=self.threat_pad)
+                                            padding_idx=pad)
             if self.coarse:
                 # Same shape as the threat sum: BEFORE the clamp, into the
                 # same accumulator, padding converted for the same reason.
@@ -460,7 +483,7 @@ class NoaNnue(nn.Module):
         bucket = bucket_for_piece_count(piece_count, buckets)
         return scores[torch.arange(batch, device=scores.device), bucket]
 
-    def _indices(self, feats):
+    def _indices(self, feats, folded=False):
         """Maps stored feature indices to EmbeddingBag rows.
 
         Padding is -1 in the dataset and becomes the zero padding row. Features
@@ -469,9 +492,10 @@ class NoaNnue(nn.Module):
         int64 (validate_nnue builds its batches that way).
         """
         feats = feats.long()
-        pad = torch.full_like(feats, self.pad_index)
+        # In a folded table the padding row follows the real ones.
+        pad = torch.full_like(feats, INPUT_SIZE if folded else self.pad_index)
         real = torch.where(feats < 0, pad, feats)
-        if not self.factorized:
+        if folded or not self.factorized:
             return real
 
         # Every real feature also fires the king-independent (piece, square)
@@ -527,20 +551,22 @@ class NoaNnue(nn.Module):
         Rows the deduplication makes unreachable have no virtuals assigned; they
         fold to their real row, which is zero and stays zero.
         """
-        real = self.threat_ft.weight[:threats_mod.THREAT_INPUT_SIZE]
         if not self.factorized:
-            return real.detach().clone()
+            return self.threat_ft.weight[:threats_mod.THREAT_INPUT_SIZE].detach().clone()
+        return self._folded_threat_rows().detach()
 
+    def _folded_threat_rows(self):
+        """Real threat rows plus their virtual ones, with gradients."""
+        real = self.threat_ft.weight[:threats_mod.THREAT_INPUT_SIZE]
         virtual = self.threat_ft.weight[self.threat_virtual_base:self.threat_pad]
         table = torch.from_numpy(threats_mod.VIRTUALS.astype("int64")).to(real.device)
 
-        folded = real.detach().clone()
         for slot in range(table.shape[1]):
             column = table[:, slot]
-            live = column >= 0
             # Virtual indices are absolute; the block starts at the base.
-            folded[live] += virtual[column[live] - self.threat_virtual_base].detach()
-        return folded
+            pick = (column - self.threat_virtual_base).clamp(min=0)
+            real = real + virtual.index_select(0, pick) * (column >= 0).unsqueeze(1)
+        return real
 
     def clip_weights(self):
         """

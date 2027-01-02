@@ -2,6 +2,7 @@ using System.Linq;
 using NoaChess.Core;
 using NoaChess.Engine;
 using NoaChess.Engine.Search;
+using NoaChess.Engine.TimeManagement;
 using Xunit;
 
 namespace NoaChess.Engine.Tests;
@@ -30,6 +31,25 @@ public class RepetitionHintTests
         Assert.Equal(AlphaBetaSearch.NoRepetitionHint, engine.LastRepetitionHint);
 
         Play(board, "e1f1 e8e7");
+        engine.FindBestMove(board, depth: 6);
+        Assert.Equal(first.Score, engine.LastRepetitionHint);
+    }
+
+    // A forced move is answered without a search. Its placeholder score of 0
+    // must not hide, two plies later, that the game is lost.
+    [Fact]
+    public void ForcedMove_PassesThePreviousScoreOn()
+    {
+        var engine = new ChessEngine();
+        var board = new Board("4k3/8/8/1r1q4/8/8/8/6K1 w - - 0 1");
+        SearchResult first = engine.FindBestMove(board, depth: 6);
+        Assert.True(first.Score <= -500);
+
+        Play(board, "g1h2 d5g2");
+        SearchResult forced = engine.FindBestMove(board, TimeManager.FromClock(60_000, 0, 30, null, 2));
+        Assert.Equal(0, forced.Depth);
+
+        Play(board, "h2g2 e8f8");
         engine.FindBestMove(board, depth: 6);
         Assert.Equal(first.Score, engine.LastRepetitionHint);
     }

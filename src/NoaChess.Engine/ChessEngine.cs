@@ -15,7 +15,7 @@ namespace NoaChess.Engine;
 // finishing/cancelling one search before starting the next.
 public sealed class ChessEngine
 {
-    public const string Version = "6.7.20";
+    public const string Version = "6.7.21";
 
     private readonly AlphaBetaSearch _search = new(new ClassicalEvaluator());
 
@@ -191,10 +191,23 @@ public sealed class ChessEngine
     {
         if (result.BestMove == Move.None)
             return;
+
+        // Depth 0 is an answer without a search (a forced move, say) and its
+        // score is a placeholder. What this search knew about the game is the
+        // hint it ran with, from the same side to move: pass that on, or the
+        // search two plies later cannot tell that the game was already lost.
+        int score = result.Score;
+        if (result.Depth == 0)
+        {
+            score = _search.RepetitionHintScore;
+            if (score == AlphaBetaSearch.NoRepetitionHint)
+                return;
+        }
+
         _hintKeyOld = _hintKeyNew;
         _hintScoreOld = _hintScoreNew;
         _hintKeyNew = rootKey;
-        _hintScoreNew = result.Score;
+        _hintScoreNew = score;
     }
 
     // True between the start and the end of FindBestMove; read by ResizeHash.
@@ -326,6 +339,7 @@ public sealed class ChessEngine
                     if (!_helperQuarantined[i - 1])
                     {
                         _helpers[i - 1].SearchSerial = serial;
+                        _helpers[i - 1].ResetLiveCounters();
                         _go[i - 1].Release();
                     }
                 }
@@ -352,7 +366,9 @@ public sealed class ChessEngine
 
             // The main worker runs on the calling thread so its "info" progress
             // is reported from where the UCI host expects it.
-            results[0] = _search.FindBestMove(_workerBoards[0], limits, linked.Token, progress, newSearch: false);
+            IProgress<SearchProgress>? poolProgress =
+                progress is null ? null : new PoolProgress(this, progress, n);
+            results[0] = _search.FindBestMove(_workerBoards[0], limits, linked.Token, poolProgress, newSearch: false);
         }
         finally
         {
@@ -842,7 +858,37 @@ public sealed class ChessEngine
     public bool Syzygy50MoveRule { set => _search.Syzygy50MoveRule = value; }
 
     // Positions this search resolved from tablebases (UCI "tbhits").
-    public long TbHits => _search.TbHits;
+    public long TbHits
+    {
+        get
+        {
+            long hits = _search.TbHits;
+            for (int i = 0; i < _threads - 1 && i < _helpers.Length; i++)
+                if (CountsForThisSearch(i))
+                    hits += _helpers[i].TbHits;
+            return hits;
+        }
+    }
+
+    // A helper back from quarantine in the middle of a search still holds the
+    // counters of the search it was stuck in.
+    private bool CountsForThisSearch(int i) =>
+        !_helperQuarantined[i] && _helpers[i].SearchSerial == _searchSerial;
+
+    // The info lines count the whole pool: the main worker reports its own
+    // nodes and each helper's counter is added as it stands.
+    private sealed class PoolProgress(ChessEngine engine, IProgress<SearchProgress> inner, int threads)
+        : IProgress<SearchProgress>
+    {
+        public void Report(SearchProgress value)
+        {
+            long nodes = value.NodesSearched;
+            for (int i = 0; i < threads - 1 && i < engine._helpers.Length; i++)
+                if (engine.CountsForThisSearch(i))
+                    nodes += engine._helpers[i].NodesSoFar;
+            inner.Report(value with { NodesSearched = nodes });
+        }
+    }
 
     // Must be called after the tablebases are (re)loaded: the search caches
     // the largest piece count worth probing.
@@ -1382,10 +1428,12 @@ public sealed class ChessEngine
         _helpersStale = true; // helpers must clone the newly active evaluator
 
         // NNUE accumulator warm-up: a depth-1 search initialises the lazy
-        // accumulator for the start position and exercises the SIMD inference
-        // path so any residual JIT cost is paid before the clock starts.
-        // (Depth 6 was the original value; with PublishReadyToRun the native
-        // code is already compiled at publish time so depth 1 is enough.)
+        // accumulator for the start position and exercises the inference path.
+        // It does not warm the whole search: tiered compilation still
+        // recompiles the hot methods during the first real searches, so a fresh
+        // process is slower there (see CallCountingDelayMs in the UCI project).
+        // (Depth 6 was the original value; PublishReadyToRun made the deeper
+        // search unnecessary.)
         if (useNnue)
             _search.FindBestMove(new Board(), SearchLimits.Depth(1));
 

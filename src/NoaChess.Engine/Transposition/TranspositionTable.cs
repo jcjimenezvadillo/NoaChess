@@ -199,9 +199,10 @@ public sealed unsafe class TranspositionTable
             bestMove = target.BestMove;
 
         // Keep the deeper result when re-storing the same position, unless
-        // the new one is exact (a real full-window value always wins) -
-        // the reference's overwrite rule. Eval-only refreshes (bound None)
-        // never clobber a real same-position entry.
+        // the new one is exact (a real full-window value always wins). Close
+        // to the reference's overwrite rule, without its PV and age terms.
+        // Eval-only refreshes (bound None) never clobber a real same-position
+        // entry.
         if (sameKey)
         {
             if (bound == BoundType.None)

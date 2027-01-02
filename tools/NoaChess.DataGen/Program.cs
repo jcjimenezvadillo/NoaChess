@@ -237,7 +237,9 @@ using (var shards = new ShardWriter(options.Output, options.ShardSize, startShar
                 // evaluator must not be taught positions whose value comes from
                 // a tactic the SEARCH resolves.
                 bool tactical = search.BestMove.IsCapture || search.BestMove.IsPromotion;
-                if (board.IsInCheck() || tactical || Math.Abs(search.Score) >= 20_000)
+                bool tbLabelled = TryTablebaseResult(board, out int tbResult);
+                if (board.IsInCheck() || tactical
+                    || !TryTrainingScore(search.Score, tbLabelled, tbResult, out int label))
                 {
                     Interlocked.Increment(ref skipped);
                     continue;
@@ -245,12 +247,12 @@ using (var shards = new ShardWriter(options.Output, options.ShardSize, startShar
 
                 int ply = 2 * (board.FullmoveNumber - 1) + (board.SideToMove == Color.Black ? 1 : 0);
                 int resultStm = board.SideToMove == Color.White ? whiteResult : -whiteResult;
-                if (TryTablebaseResult(board, out int tbResult))
+                if (tbLabelled)
                 {
                     resultStm = tbResult;
                     Interlocked.Increment(ref tbRelabelled);
                 }
-                DatasetFormat.WriteRecord(record, board, ply, search.Score, resultStm);
+                DatasetFormat.WriteRecord(record, board, ply, label, resultStm);
                 batch.Add((byte[])record.Clone());
 
                 if (batch.Count >= 256)
@@ -356,6 +358,7 @@ using (var shards = new ShardWriter(options.Output, options.ShardSize, startShar
             // Self-play with a fixed node budget per move.
             int whiteResult = 0; // +1 white wins, -1 black wins, 0 draw.
             int decisiveStreak = 0;
+            int decisiveSign = 0; // the side the streak favours, from White's view
             int drawStreak = 0;
             // Diversify relative to THIS game's own opening ply, not an
             // absolute count: the 'mid' book already seeds at ply 20-40, so
@@ -382,7 +385,11 @@ using (var shards = new ShardWriter(options.Output, options.ShardSize, startShar
                 // game early (saves time; matches how matches are run). The
                 // threshold is on the active evaluator's scale (see ParseArgs).
                 int whiteScore = board.SideToMove == Color.White ? result.Score : -result.Score;
-                decisiveStreak = Math.Abs(result.Score) >= options.Resign ? decisiveStreak + 1 : 0;
+                // Six plies in a row for the SAME side: scores that flip sign
+                // are not a stable advantage and say nothing about the winner.
+                int sign = Math.Abs(result.Score) >= options.Resign ? Math.Sign(whiteScore) : 0;
+                decisiveStreak = sign == 0 ? 0 : sign == decisiveSign ? decisiveStreak + 1 : 1;
+                decisiveSign = sign;
                 if (decisiveStreak >= 6)
                 {
                     whiteResult = whiteScore > 0 ? 1 : -1;
@@ -405,14 +412,15 @@ using (var shards = new ShardWriter(options.Output, options.ShardSize, startShar
                 // whose best move is tactical teach the static evaluator the
                 // wrong thing (the search resolves tactics, not the eval).
                 bool tactical = result.BestMove.IsCapture || result.BestMove.IsPromotion;
-                if (!board.IsInCheck() && !tactical && Math.Abs(result.Score) < 20_000)
+                // Inside the tablebase range the exact outcome is known now;
+                // the game's eventual result is patched in only for the rest.
+                bool tbLabelled = TryTablebaseResult(board, out int tbResult);
+                if (!board.IsInCheck() && !tactical
+                    && TryTrainingScore(result.Score, tbLabelled, tbResult, out int label))
                 {
-                    // Inside the tablebase range the exact outcome is known now;
-                    // the game's eventual result is patched in only for the rest.
-                    bool tbLabelled = TryTablebaseResult(board, out int tbResult);
                     if (tbLabelled)
                         Interlocked.Increment(ref tbRelabelled);
-                    DatasetFormat.WriteRecord(record, board, ply, result.Score, tbLabelled ? tbResult : 0);
+                    DatasetFormat.WriteRecord(record, board, ply, label, tbLabelled ? tbResult : 0);
                     buffer.Add(((byte[])record.Clone(), board.SideToMove, tbLabelled));
                 }
 
@@ -505,6 +513,25 @@ return 0;
 // always in the pool) but a real, closely-competitive alternative sometimes
 // is - unlike a uniformly random legal move, every candidate here is
 // something the engine's own search judged close to its best idea.
+// The score a recorded position is labelled with; false: the position is not
+// recorded. A position the tables call won or lost is labelled with a fixed
+// score that says so without a distance, whatever the search returned: dropping
+// the ones with mate or tablebase scores threw away the won endgames, and
+// keeping the winner's heuristic score beside the loser's tablebase score
+// labelled the two sides of one position differently. Elsewhere mate and
+// tablebase scores are not evaluations and the position is left out.
+static bool TryTrainingScore(int score, bool tbLabelled, int tbResult, out int label)
+{
+    const int decidedLabel = 10_000;
+    if (tbLabelled && tbResult != 0)
+    {
+        label = tbResult * decidedLabel;
+        return true;
+    }
+    label = score;
+    return Math.Abs(score) < 20_000;
+}
+
 // Tablebase WDL for a recorded position, from the side to move, in the record's
 // own -1/0/+1 units. Cursed wins and blessed losses are draws under the
 // fifty-move rule, which is the rule every game here is played under.
@@ -578,7 +605,7 @@ static object BuildManifest(
     openingPlies = options.LabelBook is not null ? $"label-book:{options.LabelBook}"
                  : options.Book is null ? "8-9 random legal" : $"book:{options.Book}",
     maxPlies = options.MaxPlies,
-    filters = "no in-check, no tactical best move, |score| < 20000",
+    filters = "no in-check, no tactical best move, |score| < 20000; tablebase wins and losses labelled +-10000",
     wdlSource = (options.LabelBook is null ? "self-play game outcome"
                                            : "real elite game outcome (external signal)")
                 + (options.TbPath is null ? ""
@@ -586,7 +613,7 @@ static object BuildManifest(
     tablebaseWdl = options.TbPath is null ? "off"
         : $"path={options.TbPath} men<={Syzygy.Cardinality} relabelled={tbRelabelled} (cumulative this run)",
     resignAdjudication = options.LabelBook is null
-        ? $"|score| >= {options.Resign} for 6 plies" : "n/a (no self-play games)",
+        ? $"|score| >= {options.Resign} for 6 plies, same side" : "n/a (no self-play games)",
     drawAdjudication = options.LabelBook is null
         ? $"|score| <= {options.DrawScore} for {options.DrawCount} plies after ply 60" : "n/a",
     evaluator = options.Model ?? "classical",

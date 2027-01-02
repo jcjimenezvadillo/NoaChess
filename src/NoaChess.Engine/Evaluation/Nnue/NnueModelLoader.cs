@@ -416,7 +416,7 @@ public static class NnueModelLoader
             OutputScale = outputScale,
             FtWeights = ftWeights,
             FtWeightsBlock = System.Runtime.Intrinsics.X86.Avx2.IsSupported
-                ? new NnueWeightBlock(ftWeights, NoaChess.Engine.Transposition.TranspositionTable.LargePagesAllowed)
+                ? new NnueWeightBlock(ftWeights, NnueNetwork.LargePagesAllowed)
                 : null,
             FtBias = ftBias,
             L1Weights = l1Weights,
