@@ -180,6 +180,7 @@ public sealed class AlphaBetaSearch
     {
         _nodes = 0;
         TbHits = 0;
+        _bestMoveChangesTotal = 0;
     }
 
     internal const int MaxPly = 128;
@@ -860,14 +861,10 @@ public sealed class AlphaBetaSearch
     internal Func<int>? PeerBestMoveChanges;
     // Racy read of this worker's monotonic counter for the coordinator's peer
     // delta. The read itself is atomic and a slightly stale count only nudges a
-    // heuristic - but this was once commented as simply "benign", and it was
-    // not: reading it before the worker had reset it for the new search handed
-    // the coordinator a whole previous search's total, and the correction on
-    // the next iteration turned the time budget negative. The coordinator does
-    // NOT zero these before waking the helpers: that closed the race and
-    // measured worse (-7.9 over 836 games, H0; see ChessEngine.
-    // FindBestMoveParallel). What keeps the read safe is the clamp of the
-    // decayed change count at zero in the iteration loop.
+    // heuristic. The coordinator zeroes it before waking the helper
+    // (ResetLiveCounters): a total left from the previous search once turned
+    // the time budget negative. The clamp of the decayed change count at zero
+    // in the iteration loop stays as a backstop.
     internal int BestMoveChangesTotal => _bestMoveChangesTotal;
 
     // Sentinel for "no previous score yet" (first search of the game).
