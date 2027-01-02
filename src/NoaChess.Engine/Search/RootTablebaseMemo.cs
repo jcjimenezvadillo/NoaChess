@@ -15,5 +15,6 @@ internal sealed class RootTablebaseMemo
     public bool LostInTb;
     public bool TbResolved;
     public bool InTb;
+    public bool WdlOnlyWin;
     public long TbHits;
 }
