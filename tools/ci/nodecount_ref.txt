@@ -1,5 +1,6 @@
-141713
+122891
 
+# 6.7.24: AspWindow 30 -> 21 and AspGrowth 200 -> 124, the values of SPSA round 6 (141713 before).
 # 6.7.22: horizon nodes are counted once (they were counted by Negamax and again by
 # Quiescence); the tree at a fixed depth is the same, only the count differs
 # (180064 before).
