@@ -104,6 +104,13 @@ public sealed class NnueNetwork
     // where the OS grants them (see NnueWeightBlock). The vector kernels read
     // the transformer through FtWeightsRef; the portable paths keep the array.
     internal NnueWeightBlock? FtWeightsBlock { get; init; }
+
+    // Process-wide, read when a network is loaded: put the transformer weights
+    // in large pages when the OS grants them. The UCI host turns it on
+    // ("NnueLargePages" option). Separate from the hash table's switch
+    // (TranspositionTable.LargePagesAllowed): the two blocks are sized and read
+    // very differently, and each has to be measured on its own.
+    public static bool LargePagesAllowed { get; set; }
     public bool FtWeightsInLargePages => FtWeightsBlock?.LargePages ?? false;
 
     public ref short FtWeightsRef

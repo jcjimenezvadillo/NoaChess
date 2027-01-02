@@ -165,6 +165,18 @@ public sealed class AlphaBetaSearch
     // Number of positions this search resolved from tablebases.
     public long TbHits { get; private set; }
 
+    // Nodes of the search in progress, read by the main thread for the info
+    // lines of a parallel search.
+    internal long NodesSoFar => Volatile.Read(ref _nodes);
+
+    // Clears what the main thread reads before this helper is woken, so the
+    // first info line does not count the previous search.
+    internal void ResetLiveCounters()
+    {
+        _nodes = 0;
+        TbHits = 0;
+    }
+
     internal const int MaxPly = 128;
 
     // Tunable search parameters (aspiration window width, LMR triggers...).
@@ -3779,7 +3791,7 @@ public sealed class AlphaBetaSearch
                 && -rootDtz + board.HalfmoveClock > 98)
             {
                 Span<int> saveRanks = stackalloc int[n];
-                if (TryRankRootMovesByDtz(board, saveRanks, out int bestSave, threefoldOnly: true))
+                if (TryRankRootMovesByDtz(board, saveRanks, out int bestSave))
                 {
                     const int drawBound = -(MaxDtz / 2 - 100);
                     if (bestSave > drawBound)
@@ -3822,7 +3834,7 @@ public sealed class AlphaBetaSearch
             if (pawnless && nothingToTake)
             {
                 Span<int> lostRanks = stackalloc int[n];
-                if (TryRankRootMovesByDtz(board, lostRanks, out int longest, threefoldOnly: true))
+                if (TryRankRootMovesByDtz(board, lostRanks, out int longest))
                 {
                     const int resistSlack = 4;
                     var resist = new MoveList();
@@ -3934,19 +3946,18 @@ public sealed class AlphaBetaSearch
             _rootMoves.Add(keep[i]);
     }
 
-    // 'threefoldOnly': a root move counts as a repetition draw only when it
-    // completes a true threefold, as the reference ranks every root
-    // (is_repetition(1)). The lost-root callers need it: a position seen once
-    // before is no draw, the winner simply does not repeat, and ranking it 0
-    // kept such a move as a "save" (2 of 60 four-ply histories looping back to
-    // the clock-save test positions played a loss that way). The won-root
-    // caller keeps the twofold rule it was measured with; there a draw rank
-    // only drops a move from the winning set.
+    // A root move is a repetition draw only when it completes a true threefold,
+    // as the reference ranks every root (is_repetition(1)). A position seen
+    // once before is no draw: ranking it 0 kept a losing move as a "save"
+    // (2 of 60 four-ply histories looping back to the clock-save test positions
+    // played a loss that way), and in a won root it levelled the only winning
+    // move with the drawing ones. A WINNING move that repeats once comes after
+    // every other win of its own class and stays above anything worse (see
+    // TwofoldDtzRank and TwofoldWdlRank).
     private bool TryRankRootMovesByDtz(Board board, Span<int> ranks,
-                                       out int bestRank, bool threefoldOnly = false)
+                                       out int bestRank)
     {
         bestRank = int.MinValue;
-        int repetitionDraw = threefoldOnly ? 2 : 1;
         int rule50Count = board.HalfmoveClock;
         bool repeated = board.HasRepeated();
         var replies = new MoveList();
@@ -3966,7 +3977,7 @@ public sealed class AlphaBetaSearch
                 dtz = ok ? Tablebases.Syzygy.DtzBeforeZeroing(rootWdl) : 0;
             }
             else if ((Syzygy50MoveRule && board.HalfmoveClock >= 100)
-                     || board.CountRepetitions() >= repetitionDraw)
+                     || board.CountRepetitions() >= 2)
             {
                 // A reversible root move that immediately reaches a draw must
                 // rank as a draw, regardless of the counter-free TB verdict.
@@ -3989,12 +4000,15 @@ public sealed class AlphaBetaSearch
                 }
             }
 
+            bool twofold = board.CountRepetitions() == 1;
             board.UnmakeMove();
 
             if (!ok)
                 return false;
 
             int rank = RootDtzRank(dtz, rule50Count, repeated);
+            if (twofold && rank > 0)
+                rank = dtz + rule50Count <= 99 ? TwofoldDtzRank : 1;
             ranks[i] = rank;
             if (rank > bestRank)
                 bestRank = rank;
@@ -4015,7 +4029,8 @@ public sealed class AlphaBetaSearch
         {
             board.MakeMove(_rootMoves[i]);
             bool draw = (Syzygy50MoveRule && board.HalfmoveClock >= 100)
-                     || board.CountRepetitions() >= 1;
+                     || board.CountRepetitions() >= 2;
+            bool twofold = !draw && board.CountRepetitions() == 1;
             bool ok;
             Tablebases.WdlScore rootWdl;
 
@@ -4048,6 +4063,8 @@ public sealed class AlphaBetaSearch
                 Tablebases.WdlScore.Win => MaxDtz,
                 _ => throw new InvalidOperationException("Invalid WDL result")
             };
+            if (twofold && rank > 0)
+                rank = rank == MaxDtz ? TwofoldWdlRank : 1;
 
             ranks[i] = rank;
             if (rank > bestRank)
@@ -4056,6 +4073,13 @@ public sealed class AlphaBetaSearch
 
         return true;
     }
+
+    // A winning move that repeats once and still fits the fifty-move clock:
+    // below every other such win, above every win the clock turns into a draw.
+    private const int TwofoldDtzRank = MaxDtz / 2 - 99;
+    // The same without DTZ files: below the other wins by more than the slack
+    // band, above a cursed win.
+    private const int TwofoldWdlRank = MaxDtz - 50;
 
     private static int RootDtzRank(int dtz, int rule50Count, bool repeated)
         => dtz > 0
@@ -4081,9 +4105,10 @@ public sealed class AlphaBetaSearch
             return 0;
         if (SearchStats) _stMain++;
 
-        // Ply overflow guard for recursive and singular-extension searches.
+        // Ply overflow guard for recursive and singular-extension searches. In
+        // check there is no static evaluation to return (as in quiescence).
         if (ply >= MaxPly)
-            return _evaluator.Evaluate(board) + OptimismTerm(board);
+            return board.IsInCheck() ? 0 : _evaluator.Evaluate(board) + OptimismTerm(board);
 
         // The reduction that reached this node, read once for the hindsight
         // depth adjustment (never cleared: see the HindsightReset tombstone).
@@ -6004,9 +6029,8 @@ public sealed class AlphaBetaSearch
                 // The branch above already excluded promotions, so this is
                 // exactly (capture) or (quiet promotion); a plain quiet can
                 // never reach it. A quiet promotion lands in victim slot 6,
-                // the slot CaptureHistory keeps for "none" - the same table
-                // and slot the cutoff path sends it to, so a promotion that
-                // causes a fail-low is learned like one that causes a cutoff.
+                // the slot CaptureHistory keeps for "none". Nothing reads
+                // that slot: promotions are ordered before any history.
                 _captureHistory.AddBonus(_stackPiece[ply - 1], _stackTo[ply - 1], _stackVictim[ply - 1],
                                          5 * (depth + 1));
             }
@@ -6481,6 +6505,12 @@ public sealed class AlphaBetaSearch
     // shorter than the search depth when TT entries were overwritten. Each
     // stored move is validated against the legal moves of the position - a
     // TT index collision could otherwise inject a corrupt move.
+    //
+    // The walk also stops at the first repetition and at the fifty-move rule.
+    // The table's moves go round in circles in a drawn position, so every
+    // iteration printed a line of up to 128 moves, hundreds of them in a few
+    // milliseconds, and the time the GUI took to read them came off the
+    // engine's clock.
     private Move[] ExtractPv(Board board, Move firstMove, int maxLength)
     {
         bool IsLegal(Move move)
@@ -6494,6 +6524,8 @@ public sealed class AlphaBetaSearch
         int made = 1;
 
         while (pv.Count < maxLength
+               && board.HalfmoveClock < 100
+               && board.CountRepetitions() == 0
                && _tt.Probe(board.ZobristKey, out TTEntry entry)
                && entry.BestMove != Move.None
                && IsLegal(entry.BestMove))

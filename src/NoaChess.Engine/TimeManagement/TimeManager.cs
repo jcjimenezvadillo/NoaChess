@@ -110,8 +110,10 @@ public static class TimeManager
         // 84% of what they spent, which at the measured ~65 Elo per doubling
         // of time is worth roughly 15 Elo left on the table - IF the hard
         // deadline keeps the forfeit count at zero, which is what the SPRT at
-        // the deployment control decides. The maximum is never scaled: it is
-        // the safety rail and stays bounded by the clock as before.
+        // the deployment control decides. The hard maximum itself is never
+        // scaled: it is the safety rail and stays bounded by the clock as
+        // before. A percent above 100 does widen the sustainability rails
+        // below, so the effective cap can rise up to that hard maximum.
         // The percent may exceed 100 by the clock-lead ratio as well (UciLoop).
         // Applied BEFORE the sustainability guard (moved 2026-09-08, from a
         // bot game that reached 0:12 against 3:52): the guard is the brake
