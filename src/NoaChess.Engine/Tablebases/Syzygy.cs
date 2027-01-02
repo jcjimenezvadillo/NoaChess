@@ -287,7 +287,9 @@ public static class Syzygy
         // most and only when a capture was searched. The legal filter keeps the
         // pseudo-legal order, so the captures are visited in exactly the same
         // order and every result is identical.
-        MoveGenerator.GeneratePseudoLegalMoves(board, moves);
+        // For WDL only the captures are needed here, so only they are generated
+        // (same relative order as in the full list).
+        MoveGenerator.GeneratePseudoLegalMoves(board, moves, capturesOnly: !checkZeroing);
         Color us = board.SideToMove;
         int moveCount = 0;
 
@@ -323,7 +325,15 @@ public static class Syzygy
 
         // With every legal move already searched the table must not be probed:
         // its stored score would be wrong (tables carry no en-passant rights).
-        bool noMoreMoves = moveCount > 0 && !HasLegalSkippedMove(board, moves, checkZeroing, us);
+        bool noMoreMoves = false;
+        if (moveCount > 0)
+        {
+            // The recursion used the deeper levels' lists and has returned, so
+            // this level's list can be refilled with every move.
+            if (!checkZeroing)
+                MoveGenerator.GeneratePseudoLegalMoves(board, moves);
+            noMoreMoves = !HasLegalSkippedMove(board, moves, checkZeroing, us);
+        }
 
         WdlScore value;
         if (noMoreMoves)

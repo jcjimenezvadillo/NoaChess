@@ -9,8 +9,9 @@ public enum Color
 }
 
 // Piece type without color. As with Color, the numeric values are used
-// as array indices (bitboards, Zobrist tables...).
-public enum PieceType
+// as array indices (bitboards, Zobrist tables...). A byte each, so the board's
+// 64-square mailbox fits in one cache line.
+public enum PieceType : byte
 {
     Pawn = 0,
     Knight = 1,

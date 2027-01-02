@@ -29,7 +29,9 @@ NoaChess is a modular UCI chess engine written from scratch in C# on .NET 10, wi
 >
 > **Also measured 2026-08-01: the network is data-starved, by +182 Elo.** Two nets of identical architecture, trained on the same total search work - 20,001,946 positions labelled at 6,000 nodes against 4,288,192 labelled at 28,000. The shallow-but-plentiful arm wins by **+182.2 +/-16.6 Elo, LOS 100%**. The magnitude matters more than the direction: 4.3M positions is ~1.5 per parameter for a 2.9M-parameter feature transformer, so that arm could not be trained at all. This confirms the BLOCK 12 diagnosis and explains gen3-gen7 retroactively - those generations raised node counts from 14k to 28k and landed flat, because label depth was never the binding constraint. **The campaign runs at 6,000 nodes.**
 
-**Current version: v6.7.24 - the aspiration window returns to 21 and its growth to 124.** The net (`wide512s1`) is unchanged from v6.7.3. The values shipped since v6.7.5-v6.7.7 had never really been measured; the old ones are stronger: +4.7 +/- 3.6 Elo over 8,917 games at 10+0.1 (SPRT [0, 4] H1).
+**Current version: v6.7.25 - the same search, about 4-6% faster.** The net (`wide512s1`) is unchanged from v6.7.3. Faster move generation, move ordering, exchange evaluation and prefetching; the search tree is identical. Against v6.7.23 at 10+0.1: +10.2 +/- 10.2 Elo over 1,023 games (SPRT [-6, 0] passed).
+
+**Previous version: v6.7.24 - the aspiration window returns to 21 and its growth to 124.** The net (`wide512s1`) is unchanged from v6.7.3. The values shipped since v6.7.5-v6.7.7 had never really been measured; the old ones are stronger: +4.7 +/- 3.6 Elo over 8,917 games at 10+0.1 (SPRT [0, 4] H1).
 
 **Previous version: v6.7.23 - the helper threads' best-move changes are counted per search.** The net (`wide512s1`) is unchanged from v6.7.3. With several threads, time management no longer reads totals left over from the previous move. Against v6.7.22 at 10+0.1 with four threads it is not weaker: +4.2 +/- 9.0 Elo over 1,173 games (SPRT [-8, 0] passed).
 
@@ -216,6 +218,7 @@ The published `NoaChess.UCI.exe` works in any UCI GUI (Arena, CuteChess, Banksia
 - **GUI**: WPF (MVVM), SharpVectors, MdXaml
 
 ### **Roadmap & Versions** (newest first)
+- **v6.7.25** - **Same search, about 4-6% faster.** Move generation, move ordering, exchange evaluation, prefetch and tablebase decoding. +10.2 +/- 10.2 Elo over 1,023 games against v6.7.23 at 10+0.1.
 - **v6.7.24** - **Aspiration window back to 21, growth to 124.** The values of v6.7.5-v6.7.7 had never been measured. +4.7 +/- 3.6 Elo over 8,917 games at 10+0.1.
 - **v6.7.23** - **Helper-thread best-move changes counted per search.** Time management with several threads no longer reads totals from the previous move. Not weaker than v6.7.22 (+4.2 +/- 9.0 Elo over 1,173 games, four threads).
 - **v6.7.22** - **Horizon nodes are counted once; remaining audit fixes.** `hashfull` reported, WDL-only tablebase roots keep probing after captures and pawn moves, the data generator shares one network. Not weaker than v6.7.21 (+0.3 +/- 5.0 Elo over 4,316 games).

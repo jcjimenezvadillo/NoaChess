@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using NoaChess.Core;
 
@@ -24,6 +25,9 @@ namespace NoaChess.Engine.Transposition;
 // - The full 64-bit key is split: low bits index the cluster, the high 32
 //   bits are stored for verification (TT moves are pseudo-legality-vetted
 //   before use, so the 2^-32 residual false-match rate is harmless).
+// - SHARED WITHOUT LOCKS: an entry is read and written as one aligned 16-byte
+//   vector, which AVX x86 and recent ARM64 processors perform atomically in
+//   practice, so a worker never sees the fields of two different stores mixed.
 public sealed unsafe class TranspositionTable
 {
     private const int ClusterSize = 4;
@@ -69,6 +73,19 @@ public sealed unsafe class TranspositionTable
     private ref TTEntry EntryAt(int index)
         => ref Unsafe.AsRef<TTEntry>(_base + (nint)index * EntryBytes);
 
+    // Whole-entry load and store (entries are 16-byte aligned).
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private TTEntry LoadEntry(int index)
+    {
+        Vector128<byte> bits = Vector128.LoadAligned(_base + (nint)index * EntryBytes);
+        return Unsafe.As<Vector128<byte>, TTEntry>(ref bits);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void StoreEntry(int index, TTEntry entry)
+        => Unsafe.As<TTEntry, Vector128<byte>>(ref entry)
+               .StoreAligned(_base + (nint)index * EntryBytes);
+
     // Allocates the table. The cluster count is rounded down to a power of
     // two so "key % clusters" becomes "key & mask". 'releaseOld' false keeps
     // the previous block alive until the table itself goes, for callers that
@@ -88,7 +105,13 @@ public sealed unsafe class TranspositionTable
 
         long bytes = (long)clusters * ClusterSize * EntryBytes;
         TableMemory? old = _memory;
-        _memory = new TableMemory(bytes, LargePagesAllowed);
+        var memory = new TableMemory(bytes, LargePagesAllowed);
+        // A large page block arrives committed and zeroed; ordinary pages are
+        // touched now, before any clock is running. Done before the block is
+        // published: a worker still out must never see it being cleared.
+        if (!memory.LargePages)
+            memory.Clear(bytes);
+        _memory = memory;
         _base = _memory.Base;
         _tableBytes = bytes;
         _clusterMask = (ulong)(clusters - 1);
@@ -130,8 +153,12 @@ public sealed unsafe class TranspositionTable
     public void NewSearch() => _generation = _generation % GenerationCycle + 1;
 
     // An entry's age in generations, respecting the 5-bit wrap-around.
+    // Both generations are in 1..31, so one conditional add replaces the modulo.
     private int RelativeAge(in TTEntry entry)
-        => (GenerationCycle + _generation - entry.Generation) % GenerationCycle;
+    {
+        int age = _generation - entry.Generation;
+        return age < 0 ? age + GenerationCycle : age;
+    }
 
     // Brings the cluster for 'key' into L1 ahead of the probe that will read
     // it. The search calls this the instant a move is made, hundreds of cycles
@@ -156,17 +183,24 @@ public sealed unsafe class TranspositionTable
         for (int i = 0; i < ClusterSize; i++)
         {
             ref TTEntry slot = ref EntryAt(baseIdx + i);
-            if (slot.Key32 == key32 && slot.GenBound != 0)
+            // Cheap filter on the shared slot, then verify on a private copy.
+            if (slot.Key32 != key32)
+                continue;
+            TTEntry copy = LoadEntry(baseIdx + i);
+            if (copy.Key32 == key32 && copy.GenBound != 0)
             {
                 // Refresh the generation so an entry still in use does not
                 // age out - but only when it actually changed. Most hits are
                 // re-hits within the same search, where the unconditional
                 // write dirtied the cache line for nothing; under SMP that
                 // invalidated it in every other worker's cache on every hit.
-                byte packed = TTEntry.PackGenBound(_generation, slot.IsPv, slot.Bound);
-                if (slot.GenBound != packed)
-                    slot.GenBound = packed;
-                entry = slot;
+                byte packed = TTEntry.PackGenBound(_generation, copy.IsPv, copy.Bound);
+                if (copy.GenBound != packed)
+                {
+                    copy.GenBound = packed;
+                    StoreEntry(baseIdx + i, copy);
+                }
+                entry = copy;
                 return true;
             }
         }
@@ -188,14 +222,12 @@ public sealed unsafe class TranspositionTable
         // Prefer the slot already holding this position; otherwise pick the
         // least worthy victim.
         int replaceIdx = baseIdx;
-        bool sameKey = false;
         for (int i = 0; i < ClusterSize; i++)
         {
             ref TTEntry slot = ref EntryAt(baseIdx + i);
             if (slot.Key32 == key32 || slot.GenBound == 0)
             {
                 replaceIdx = baseIdx + i;
-                sameKey = slot.GenBound != 0 && slot.Key32 == key32;
                 break;
             }
 
@@ -205,7 +237,10 @@ public sealed unsafe class TranspositionTable
                 replaceIdx = baseIdx + i;
         }
 
-        ref TTEntry target = ref EntryAt(replaceIdx);
+        // Everything below works on a private copy of the victim and writes the
+        // finished entry back in one store.
+        TTEntry target = LoadEntry(replaceIdx);
+        bool sameKey = target.GenBound != 0 && target.Key32 == key32;
 
         // Do not throw away a known best move when the new result has none
         // (e.g. an all-node where nothing improved alpha, or an eval-only
@@ -225,7 +260,10 @@ public sealed unsafe class TranspositionTable
                 // Eval-only refresh of an existing entry: fill a missing
                 // static eval, never clobber the search result.
                 if (target.StaticEval == TTEntry.NoStaticEval)
+                {
                     target.StaticEval = staticEval;
+                    StoreEntry(replaceIdx, target);
+                }
                 return;
             }
             // No TtMoveOnKeep (a refused store still writing its new move, as
@@ -246,5 +284,6 @@ public sealed unsafe class TranspositionTable
         target.BestMove = bestMove;
         target.Depth = (byte)Math.Clamp(depth, 0, 255);
         target.GenBound = TTEntry.PackGenBound(_generation, pv, bound);
+        StoreEntry(replaceIdx, target);
     }
 }
