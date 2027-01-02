@@ -1567,7 +1567,7 @@ public sealed class UciLoop
             // and adjudication.
             string score = FormatUciScore(p.Score);
             _output.WriteLine(
-                $"info depth {p.Depth} score {score} nodes {p.NodesSearched} time {ms} nps {nps} tbhits {_engine.TbHits} pv {string.Join(' ', p.Pv)}");
+                $"info depth {p.Depth} score {score} nodes {p.NodesSearched} time {ms} nps {nps} hashfull {_engine.HashFull} tbhits {_engine.TbHits} pv {string.Join(' ', p.Pv)}");
         });
 
         // The search gets its own copy: an exception in the middle of the tree

@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 2027-01-02 (v6.7.22) - horizon nodes are counted once; remaining audit fixes
+
+**Bug fixes only.** The net (`wide512s1`) is unchanged and the fixed-depth search is the same tree; the CI node count goes from 180064 to 141713 because the count changed, not the tree; 534 tests.
+
+- **Node count.** A node at the horizon was counted twice, by the main search and again by quiescence, so `nodes`, `nps`, node limits and the node shares read by time management were inflated.
+- **Tablebases without DTZ files.** A won root ranked by the WDL tables alone keeps probing the positions that follow a capture or pawn move, so the move that makes progress is scored as a win; without distance data nothing led towards it.
+- **`hashfull`** is reported in the `info` lines.
+- **Data generator.** All worker threads share one copy of the network instead of loading one each; the data produced is identical.
+
+**Measurement.** The node count, the only change that affects play, against v6.7.21 at 10+0.1, one thread, two swapped-order instances pooled: +0.3 +/- 5.0 Elo over 4,316 games (non-regression SPRT [-6, 0] passed, LLR 3.12), no time or engine-fault losses on either side.
+
 ## 2027-01-02 (v6.7.21) - fixes from a full code audit; the fixed-depth search is unchanged
 
 **Bug fixes only.** The net (`wide512s1`) is unchanged from v6.7.3 and the CI node count stays at 180064 (classical evaluation, depth 8); 532 tests.

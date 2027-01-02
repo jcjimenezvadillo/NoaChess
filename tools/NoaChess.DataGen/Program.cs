@@ -7,6 +7,7 @@ using System.Text.Json;
 using NoaChess.Core;
 using NoaChess.DataGen;
 using NoaChess.Engine;
+using NoaChess.Engine.Evaluation.Nnue;
 using NoaChess.Engine.Search;
 using NoaChess.Engine.Tablebases;
 
@@ -155,6 +156,17 @@ Console.WriteLine(options.LabelBook is not null
 
 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(options.Output))!);
 
+// One copy of the network for every worker. Each one loading its own put some
+// 23 MB per thread of transformer weights through the cache at width 512.
+NnueNetwork? sharedNetwork = null;
+if (options.Model is not null)
+{
+    var loader = new ChessEngine();
+    if (!loader.TryLoadNnueModel(options.Model, out string loadError))
+        throw new InvalidOperationException($"Failed to load NNUE model '{options.Model}': {loadError}");
+    sharedNetwork = loader.NnueNetwork;
+}
+
 var stopwatch = Stopwatch.StartNew();
 long totalRecords = 0;
 int gamesDone = 0;
@@ -200,10 +212,9 @@ using (var shards = new ShardWriter(options.Output, options.ShardSize, startShar
             // which only this computes (see the --tb-path block above).
             if (options.TbPath is not null)
                 engine.RefreshTablebaseLimit();
-            if (options.Model is not null)
+            if (sharedNetwork is not null)
             {
-                if (!engine.TryLoadNnueModel(options.Model, out string error))
-                    throw new InvalidOperationException($"Failed to load NNUE model '{options.Model}': {error}");
+                engine.UseNnueNetwork(sharedNetwork);
                 engine.SetUseNnue(true);
             }
             var record = new byte[DatasetFormat.RecordSize];
@@ -311,10 +322,9 @@ using (var shards = new ShardWriter(options.Output, options.ShardSize, startShar
         // As in the label-book path: without this the search never probes.
         if (options.TbPath is not null)
             engine.RefreshTablebaseLimit();
-        if (options.Model is not null)
+        if (sharedNetwork is not null)
         {
-            if (!engine.TryLoadNnueModel(options.Model, out string error))
-                throw new InvalidOperationException($"Failed to load NNUE model '{options.Model}': {error}");
+            engine.UseNnueNetwork(sharedNetwork);
             engine.SetUseNnue(true);
         }
         var buffer = new List<(byte[] Record, Color Stm, bool TbLabelled)>(256);

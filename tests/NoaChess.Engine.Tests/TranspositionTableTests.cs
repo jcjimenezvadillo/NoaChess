@@ -207,4 +207,20 @@ public class TranspositionTableTests
 
         Assert.False(tt.Probe(0xCAFE0000CAFE0000UL, out _));
     }
+
+    // hashfull samples the first 1,000 entries (250 clusters) and counts only
+    // what the current search has written or hit.
+    [Fact]
+    public void Hashfull_CountsTheEntriesOfTheCurrentSearch()
+    {
+        TranspositionTable tt = NewTable();
+        Assert.Equal(0, tt.Hashfull());
+
+        for (ulong key = 0; key < 250; key++)
+            tt.Store(key, depth: 1, score: 0, staticEval: 0, BoundType.Exact, Move.None, isPv: false);
+        Assert.Equal(250, tt.Hashfull());
+
+        tt.NewSearch();
+        Assert.Equal(0, tt.Hashfull());
+    }
 }
